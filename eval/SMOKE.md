@@ -20,11 +20,6 @@ quotes.
 
 ![Exact-match accuracy against average recorded cost for five strategies](chart.png)
 
-The 150 completed answers cost **$0.0059336** at the configured token rates.
-All live testing, including four Python OpenAI SDK checks and an interrupted
-earlier run, cost **$0.0088483**, matching provider-reported key usage. The SDK
-checks passed for direct requests, auction routing, streaming and feedback.
-
 All strategies answered the same 30 easy questions correctly. Direct Flash Lite
 was cheapest on this dataset. This checks live operation; it does not establish
 general answer quality, confidence calibration or a routing advantage.
