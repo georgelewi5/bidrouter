@@ -293,12 +293,12 @@ mod tests {
             assert_eq!(seen.lock().unwrap()[index], expected);
         }
         let bid_request = bidders::BidRequest::new(&request);
-        let before = ctx.bidders[2].bid(&bid_request).await.unwrap().confidence;
+        let before = ctx.bidders[2].bid(&bid_request).await.unwrap()[0].confidence;
         for ok in [false, true] {
             let response =
                 client.post(format!("{url}/v1/feedback")).json(&json!({"id":id,"ok":ok})).send().await.unwrap();
             assert_eq!(response.status(), StatusCode::NO_CONTENT);
-            let after = ctx.bidders[2].bid(&bid_request).await.unwrap().confidence;
+            let after = ctx.bidders[2].bid(&bid_request).await.unwrap()[0].confidence;
             if !ok {
                 assert!(after < before);
             }
@@ -350,6 +350,15 @@ mod tests {
                     "bad" => (StatusCode::OK, "not json").into_response(),
                     "expired" => Json(json!({"confidence":0.9,"price_usd":0.000001,"quote_token":"expired","expires_at":0})).into_response(),
                     "invalid" => Json(json!({"confidence":1.5,"price_usd":-1.0,"quote_token":"invalid","expires_at":u64::MAX})).into_response(),
+                    "empty" => Json(json!([])).into_response(),
+                    "duplicate" => Json(json!([
+                        {"confidence":0.5,"price_usd":0.000001,"quote_token":"same","expires_at":u64::MAX},
+                        {"confidence":0.9,"price_usd":0.000003,"quote_token":"same","expires_at":u64::MAX}
+                    ])).into_response(),
+                    "mixed" => Json(json!([
+                        {"confidence":0.5,"price_usd":0.000001,"quote_token":"valid","expires_at":u64::MAX},
+                        {"confidence":0.9,"price_usd":0.000003,"quote_token":"expired","expires_at":0}
+                    ])).into_response(),
                     _ => Json(json!({"confidence":0.9,"price_usd":0.000001,"quote_token":"committed","expires_at":u64::MAX})).into_response(),
                 }
             }))
@@ -360,7 +369,7 @@ mod tests {
         let (url, task) = serve(provider).await;
         let request = json!({"model":"bid:0.8","messages":[{"role":"user","content":"six times seven"}]});
         let bid_request = bidders::BidRequest::new(&request);
-        for kind in ["good", "slow", "decline", "bad", "expired", "invalid"] {
+        for kind in ["good", "slow", "decline", "bad", "expired", "invalid", "empty", "duplicate", "mixed"] {
             let mut config = config(&url, &[("native", 1.0)]);
             config.model[0].bid_url = Some(format!("{url}/bid/{kind}"));
             let ctx = Ctx::new(config).unwrap();
@@ -372,17 +381,100 @@ mod tests {
                 assert_eq!(redeemed.unwrap(), "committed");
                 let id = response.headers()["x-bid-id"].to_str().unwrap();
                 assert!(ctx.store.feedback(id, false).unwrap());
-                let bid = ctx.bidders[0].bid(&bid_request).await.unwrap();
+                let bid = ctx.bidders[0].bid(&bid_request).await.unwrap().remove(0);
                 assert!(bid.confidence < 0.9);
                 assert_eq!(bid.reported_conf, Some(0.9));
                 let (_, brier) = ctx.store.reputation("native");
                 assert!((brier.unwrap() - 0.81).abs() < 1e-12);
                 ctx.store.feedback(id, true).unwrap();
-                assert!(ctx.bidders[0].bid(&bid_request).await.unwrap().confidence > bid.confidence);
+                assert!(ctx.bidders[0].bid(&bid_request).await.unwrap()[0].confidence > bid.confidence);
             } else {
                 assert!(redeemed.is_none());
             }
         }
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn provider_offers_follow_threshold_feedback_and_model_fallback() {
+        let redeemed = Arc::new(Mutex::new(Vec::new()));
+        let captured = redeemed.clone();
+        let provider = Router::new()
+            .route(
+                "/bid/{kind}",
+                post(|Path(kind): Path<String>| async move {
+                    let offers = if kind == "native" {
+                        json!([
+                            {"confidence":0.9,"price_usd":0.000003,"quote_token":"careful","expires_at":u64::MAX},
+                            {"confidence":0.5,"price_usd":0.000001,"quote_token":"budget","expires_at":u64::MAX}
+                        ])
+                    } else {
+                        json!({"confidence":0.85,"price_usd":0.000004,"quote_token":"steady","expires_at":u64::MAX})
+                    };
+                    Json(offers)
+                }),
+            )
+            .route(
+                "/v1/chat/completions",
+                post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                    captured.lock().unwrap().push(headers["x-bid-quote"].to_str().unwrap().to_string());
+                    async move {
+                        if body["force_failure"] == true && body["model"] == "native" {
+                            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"failed"})))
+                                .into_response();
+                        }
+                        Json(json!({"choices":[{"message":{"content":"42"}}],
+                        "usage":{"prompt_tokens":5,"completion_tokens":1}}))
+                        .into_response()
+                    }
+                }),
+            );
+        let (provider_url, provider_task) = serve(provider).await;
+        let mut settings = config(&provider_url, &[("native", 1.0), ("steady", 1.0)]);
+        for model in &mut settings.model {
+            model.bid_url = Some(format!("{provider_url}/bid/{}", model.id));
+        }
+        let ctx = Ctx::new(settings).unwrap();
+        let (url, task) = serve(app(ctx.clone())).await;
+        let client = reqwest::Client::new();
+        let mut request = json!({"model":"bid:0.5","messages":[{"role":"user","content":"six times seven"}]});
+        let response = client.post(format!("{url}/v1/chat/completions")).json(&request).send().await.unwrap();
+        assert_eq!(response.headers()["x-bid-winner"], "native");
+        assert_eq!(response.headers()["x-bid-cost-usd"], "0.0000010000");
+        assert_eq!(redeemed.lock().unwrap().last().unwrap(), "budget");
+        let table = response.headers()["x-bid-table"].to_str().unwrap();
+        assert!(table.starts_with("native=0.50/0.000001;native=0.90/0.000003;"));
+
+        request["model"] = json!("bid:0.8");
+        let response = client.post(format!("{url}/v1/chat/completions")).json(&request).send().await.unwrap();
+        assert_eq!(response.headers()["x-bid-cost-usd"], "0.0000030000");
+        assert_eq!(redeemed.lock().unwrap().last().unwrap(), "careful");
+        let id = response.headers()["x-bid-id"].to_str().unwrap().to_string();
+        let vector = bidders::BidRequest::new(&request).vector;
+        assert_eq!(ctx.store.reputation("native"), (1.0, None));
+        assert!(ctx.store.neighbours("native", &vector, 20).is_empty());
+
+        for (ok, expected) in [(false, "steady"), (true, "native")] {
+            let feedback =
+                client.post(format!("{url}/v1/feedback")).json(&json!({"id":id,"ok":ok})).send().await.unwrap();
+            assert_eq!(feedback.status(), StatusCode::NO_CONTENT);
+            let response = client.post(format!("{url}/v1/chat/completions")).json(&request).send().await.unwrap();
+            assert_eq!(response.headers()["x-bid-winner"], expected);
+            assert_eq!(ctx.store.neighbours("native", &vector, 20).len(), 1);
+            let brier = ctx.store.reputation("native").1.unwrap();
+            assert!((brier - if ok { 0.01 } else { 0.81 }).abs() < 1e-12);
+        }
+
+        request["model"] = json!("bid:0.5");
+        request["force_failure"] = json!(true);
+        redeemed.lock().unwrap().clear();
+        let response = client.post(format!("{url}/v1/chat/completions")).json(&request).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["x-bid-winner"], "steady");
+        assert_eq!(response.headers()["x-bid-attempts"], "2");
+        assert_eq!(response.headers()["x-bid-cost-usd"], "0.0000040000");
+        assert_eq!(*redeemed.lock().unwrap(), ["budget", "steady"]);
+        task.abort();
+        provider_task.abort();
     }
 }

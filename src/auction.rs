@@ -11,6 +11,7 @@ use axum::{
 };
 use futures_util::future::join_all;
 use serde_json::json;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 pub fn rank(mut bids: Vec<Bid>, threshold: f64) -> Vec<Bid> {
@@ -52,7 +53,7 @@ pub async fn run(request: &ChatRequest, threshold: f64, ctx: &Ctx) -> Result<Res
         let mut bids = Vec::new();
         for result in results {
             match result {
-                Ok(bid) => bids.push(bid),
+                Ok(offers) => bids.extend(offers),
                 Err(error) => tracing::warn!(%error, "bid unavailable"),
             }
         }
@@ -75,7 +76,10 @@ pub async fn run(request: &ChatRequest, threshold: f64, ctx: &Ctx) -> Result<Res
         .map(|bid| format!("{}={:.2}/{:.6}", bid.model, bid.confidence, bid.cost_usd))
         .collect::<Vec<_>>()
         .join(";");
-    let bids = rank(bids, threshold);
+    let mut bids = rank(bids, threshold);
+    let mut models = HashSet::new();
+    // A failed offer falls back to another model, preserving one stored attempt per model.
+    bids.retain(|bid| models.insert(bid.model.clone()));
     let id = Uuid::new_v4().to_string();
     let streaming = request["stream"] == true;
     let mut last = None;

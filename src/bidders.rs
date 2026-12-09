@@ -65,7 +65,7 @@ impl BidRequest {
     }
 }
 
-type BidFuture<'a> = Pin<Box<dyn Future<Output = Result<Bid>> + Send + 'a>>;
+type BidFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<Bid>>> + Send + 'a>>;
 
 pub trait Bidder: Send + Sync {
     fn model(&self) -> &str;
@@ -103,13 +103,13 @@ impl Bidder for ShadowBidder {
                 alpha / (alpha + beta)
             };
             let output = self.store.median_output(self.model())?.unwrap_or(request.max_tokens);
-            Ok(Bid {
+            Ok(vec![Bid {
                 model: self.model.id.clone(),
                 confidence,
                 cost_usd: self.model.cost(request.in_tokens, output),
                 quote: None,
                 reported_conf: None,
-            })
+            }])
         })
     }
 }
@@ -148,31 +148,40 @@ impl Bidder for NativeBidder {
                     .context("native bid request failed")?
                     .error_for_status()
                     .context("native bidder declined")?;
-                let quote: Quote = response.json().await.context("invalid native bid json")?;
-                ensure!(
-                    quote.confidence.is_finite() && (0.0..=1.0).contains(&quote.confidence),
-                    "invalid native confidence"
-                );
-                ensure!(quote.price_usd.is_finite() && quote.price_usd >= 0.0, "invalid native price");
-                ensure!(!quote.quote_token.is_empty(), "empty quote token");
-                reqwest::header::HeaderValue::from_str(&quote.quote_token).context("invalid quote token")?;
-                ensure!(
-                    u128::from(quote.expires_at) > SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
-                    "expired native bid"
-                );
+                let body: Value = response.json().await.context("invalid native bid json")?;
+                let quotes: Vec<Quote> = serde_json::from_value(if body.is_array() { body } else { json!([body]) })
+                    .context("invalid native offers")?;
+                ensure!(!quotes.is_empty(), "no native offers");
                 let (ratio, _) = self.shadow.store.reputation(self.model());
-                // A smoothed empirical ratio penalises overclaiming without another learned model.
-                Ok::<_, anyhow::Error>(Bid {
-                    model: self.model().into(),
-                    confidence: (quote.confidence * ratio).clamp(0.0, 1.0),
-                    cost_usd: quote.price_usd,
-                    quote: Some(quote.quote_token),
-                    reported_conf: Some(quote.confidence),
-                })
+                let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+                let mut bids = Vec::new();
+                for quote in quotes {
+                    ensure!(
+                        quote.confidence.is_finite() && (0.0..=1.0).contains(&quote.confidence),
+                        "invalid native confidence"
+                    );
+                    ensure!(quote.price_usd.is_finite() && quote.price_usd >= 0.0, "invalid native price");
+                    ensure!(!quote.quote_token.is_empty(), "empty quote token");
+                    reqwest::header::HeaderValue::from_str(&quote.quote_token).context("invalid quote token")?;
+                    ensure!(u128::from(quote.expires_at) > now, "expired native bid");
+                    ensure!(
+                        bids.iter().all(|bid: &Bid| bid.quote.as_ref() != Some(&quote.quote_token)),
+                        "duplicate quote token"
+                    );
+                    // Overclaiming lowers trust without requiring another prediction model.
+                    bids.push(Bid {
+                        model: self.model().into(),
+                        confidence: (quote.confidence * ratio).clamp(0.0, 1.0),
+                        cost_usd: quote.price_usd,
+                        quote: Some(quote.quote_token),
+                        reported_conf: Some(quote.confidence),
+                    });
+                }
+                Ok::<_, anyhow::Error>(bids)
             }
             .await;
             match quoted {
-                Ok(bid) => Ok(bid),
+                Ok(bids) => Ok(bids),
                 Err(error) => {
                     tracing::debug!(model = self.model(), %error, "using shadow bid");
                     self.shadow.bid(request).await
@@ -194,7 +203,7 @@ mod tests {
         let model: Model = toml::from_str("id='test'\ninput_per_mtok=1.0\noutput_per_mtok=2.0").unwrap();
         let bidder = ShadowBidder { model, store: store.clone(), explore: false, seed: AtomicU64::new(42) };
         let request = BidRequest::new(&json!({"messages":[{"role":"user","content":"two plus two"}]}));
-        assert_eq!(bidder.bid(&request).await.unwrap().confidence, 0.5);
+        assert_eq!(bidder.bid(&request).await.unwrap()[0].confidence, 0.5);
         store
             .record(Record {
                 id: "feedback".into(),
@@ -208,13 +217,13 @@ mod tests {
             })
             .unwrap();
         assert!(store.feedback("feedback", true).unwrap());
-        assert!(bidder.bid(&request).await.unwrap().confidence > 0.6);
+        assert!(bidder.bid(&request).await.unwrap()[0].confidence > 0.6);
         assert!(store.feedback("feedback", false).unwrap());
-        assert!(bidder.bid(&request).await.unwrap().confidence < 0.4);
+        assert!(bidder.bid(&request).await.unwrap()[0].confidence < 0.4);
         assert_eq!(store.neighbours("test", &request.vector, 20).len(), 1);
         let sampled = ShadowBidder { explore: true, ..bidder };
-        let first = sampled.bid(&request).await.unwrap().confidence;
+        let first = sampled.bid(&request).await.unwrap()[0].confidence;
         sampled.seed.store(42, Ordering::Relaxed);
-        assert_eq!(first, sampled.bid(&request).await.unwrap().confidence);
+        assert_eq!(first, sampled.bid(&request).await.unwrap()[0].confidence);
     }
 }

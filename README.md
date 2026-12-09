@@ -2,21 +2,24 @@
 
 An OpenAI-compatible Rust proxy that routes chat requests through confidence–price reverse auctions.
 
-Each configured model bids an expected cost and a probability of a satisfactory answer.
-Shadow bidders estimate these from local outcomes, so providers can participate immediately.
-Feedback updates future bids, and providers can opt into quoting for themselves.
+Providers estimate their chance of satisfying a prompt and quote a price, with
+several price/confidence options if they choose. The buyer sets an acceptable
+confidence, and the router selects the cheapest qualifying offer. Ratings of
+completed answers adjust how much the router trusts each provider's future claims.
 
 ```mermaid
 flowchart LR
-    Request --> Bidders["Shadow / native bidders"]
-    Bidders --> Auction["Cheapest qualifying bid"]
-    Auction --> Upstream
-    Upstream --> Judge["JSON judge"]
+    Request --> Providers["Providers quote price + confidence"]
+    Providers --> Scores["Adjust confidence using feedback"]
+    Scores --> Auction["Cheapest qualifying offer"]
+    Auction --> Upstream["Redeem selected quote"]
+    Upstream --> Judge["Optional judge"]
     Judge --> Response
-    Judge --> Feedback["Outcome / thumbs feedback"]
-    Feedback --> Store["SQLite + vector index"]
-    Store --> Bidders
-    Judge -->|failure, at most 3 attempts| Auction
+    Response --> Feedback["Buyer rating"]
+    Feedback --> Store["Stored outcomes + reputation"]
+    Judge --> Store
+    Store --> Scores
+    Judge -->|failure, at most 3 models| Auction
     Upstream -->|SSE bytes| Response
 ```
 
@@ -30,10 +33,11 @@ export OPENROUTER_API_KEY="your-key"
 cargo run
 ```
 
-Remove the Ollama model entry if you do not run Ollama locally. The native
-provider entry is commented out until you have a real `/bid` endpoint. Every
-model, including a native bidder, needs both prices for its shadow fallback.
-Prices are configured manually and are not fetched from providers.
+This quickstart uses shadow estimates for ordinary hosted models. For provider
+quotes, configure a model's `bid_url` and its OpenAI-compatible `upstream`; the
+native provider entry shows the required fields. Remove the Ollama model entry
+if you do not run Ollama locally. Every model needs both token prices for its
+shadow fallback. Those fallback prices are configured manually.
 
 The default config is `bidrouter.toml`; pass a different path as the binary's
 first argument. `cargo build --release` builds `target/release/bidrouter` and the
@@ -80,7 +84,7 @@ headers are:
 | --- | --- |
 | `x-bid-id` | Request UUID for feedback |
 | `x-bid-winner` | Last model tried, including when all attempts failed |
-| `x-bid-table` | All bids, cheapest first: `model=confidence/cost;...` |
+| `x-bid-table` | All offers, cheapest first: `model=effective_confidence/cost;...`; a model may appear several times |
 | `x-bid-attempts` | Number of models tried |
 | `x-bid-cost-usd` | Total recorded cost across attempts, used by `eval` |
 
@@ -91,8 +95,8 @@ For direct requests the table contains a single entry with confidence `1.00`,
 indicating the caller's explicit choice.
 
 On a 5xx, transport failure, invalid upstream JSON or failed JSON judgement,
-the router tries the next bid, up to three attempts. Other HTTP errors are
-returned directly when their bodies are valid JSON. After exhaustion, the last
+the router tries the next model's selected offer, up to three attempts. Other
+HTTP errors are returned directly when their bodies are valid JSON. After exhaustion, the last
 response is returned, including a 200 body if the last answer failed a judge.
 Transport and JSON decoding errors produce a 502 JSON error.
 
@@ -104,7 +108,68 @@ returns 404 for an unknown id. Repeating feedback overwrites its previous value.
 
 ## How bidding works
 
-### Shadow bids
+### Provider offers
+
+A provider receives the prompt and estimates how likely its answer is to
+satisfy the buyer. That confidence is its prediction for this job. It can
+return one quote or an array of alternatives, such as:
+
+| Offer | Provider confidence | Price for this job |
+| --- | ---: | ---: |
+| Budget | 50% | $0.0001 |
+| Standard | 80% | $0.0003 |
+| Careful | 95% | $0.0008 |
+
+These are illustrative offers. For a new provider, `bid:0.5` selects Budget,
+`bid:0.8` selects Standard, and `bid:0.9` selects Careful, assuming no competing
+provider has a cheaper qualifying offer. A lower threshold permits cheaper
+options when providers offer them. Each quote token identifies the execution
+option the provider must deliver.
+
+Here 50% means an estimated chance that the completed answer will be rated
+acceptable. The buyer's feedback supplies that judgement.
+
+A model with `bid_url` receives the original messages, hashed vector and token
+estimates concurrently with the other bidders. Its 300 ms quote deadline
+includes the response body. A response can be a single quote or a non-empty
+array. Declines, timeouts and any invalid offer cause a shadow fallback for that
+model. A winning quote is forwarded as `x-bid-quote`.
+See [Bid protocol v0](SPEC.md) for the JSON format.
+
+All offers compete using their feedback-adjusted confidence. Among qualifying
+offers, the cheapest wins; equal prices prefer higher confidence. If none
+qualifies, the highest-confidence offer wins. The router retains the best-ranked
+offer per model for fallback, trying at most three different models. Other
+offers from the same model are not executed or rated.
+
+### Feedback and provider reputation
+
+After receiving an answer, the buyer rates it through `/v1/feedback`:
+`ok: true` means satisfactory and `ok: false` means unsatisfactory. This binary
+rating updates the provider's reputation immediately. The selected offer's
+original confidence is stored alongside the outcome, so the router can compare
+what the provider predicted with what the buyer experienced.
+
+For provider attempts with known outcomes:
+
+```text
+ratio = (sum(outcome) + 1) / (sum(reported_confidence) + 1)
+effective_confidence = clamp(reported_confidence * ratio, 0, 1)
+```
+
+The Brier score is `mean((reported_confidence - outcome)^2)`. As an arithmetic
+illustration, ten reports of 0.9 with four successes give a ratio of 0.5, an
+effective next confidence of 0.45, and a Brier score of 0.49. The startup log
+would include `model=provider/model calibration_ratio=0.5 brier=Some(0.49)`.
+An unlabelled model logs `brier=None`. Feedback overwrites also correct its
+reputation totals. With no rated outcomes, the correction ratio is 1, so the
+router initially uses the provider's estimate as given. Reputation is currently
+shared across all offers for a configured model id.
+
+### Shadow bids for providers without a bid endpoint
+
+A shadow bidder estimates a price and confidence locally when no provider quote
+is available. This lets ordinary OpenAI-compatible endpoints participate.
 
 The last user message and system messages, truncated together to 4,000 Unicode
 characters, become signed FNV-1a word unigram and bigram counts in 512 buckets,
@@ -120,42 +185,16 @@ alpha = prior_successes + sum(similarity * outcome)
 beta  = prior_failures  + sum(similarity * (1 - outcome))
 ```
 
-With `explore = true`, confidence is one Thompson sample from
+With `explore = true`, shadow confidence is one Thompson sample from
 `Beta(alpha, beta)`. Otherwise it is the posterior mean `alpha / (alpha + beta)`.
-The RNG seed is injectable for tests. A sampled confidence is an exploration
-score; the threshold does not guarantee an achieved accuracy.
+The RNG seed is injectable for tests. This exploration setting applies only to
+shadow bids; provider estimates use the reputation correction above.
 
 Input tokens are approximated as the character count of the serialised
 messages divided by four. Expected output is the median known output length
 among the model's last 200 successful attempts, rounded down for an even-sized
 median; it defaults to `max_completion_tokens`, `max_tokens`, or 500. These
 counts are multiplied by the configured prices per million tokens.
-
-Among bids clearing the threshold, the cheapest wins; equal prices prefer
-higher confidence. If none clears it, the highest-confidence bid wins.
-Fallbacks apply the same order, with stable model-id ordering for exact ties.
-
-### Native bids and reputation
-
-A model with `bid_url` receives the original messages, hashed vector and token
-estimates concurrently with the other bids. Its 300 ms quote deadline includes
-the response body. Declines, timeouts, bad JSON, invalid numbers, invalid quote
-tokens and expired quotes use that model's shadow bidder. A winning quote is
-forwarded as `x-bid-quote`. See [Bid protocol v0](SPEC.md).
-
-For native attempts with known outcomes:
-
-```text
-ratio = (sum(outcome) + 1) / (sum(reported_confidence) + 1)
-effective_confidence = clamp(reported_confidence * ratio, 0, 1)
-```
-
-The Brier score is `mean((reported_confidence - outcome)^2)`. As an arithmetic
-illustration, ten reports of 0.9 with four successes give a ratio of 0.5, an
-effective next confidence of 0.45, and a Brier score of 0.49. The startup log
-would include `model=provider/model calibration_ratio=0.5 brier=Some(0.49)`.
-An unlabelled model logs `brier=None`. Feedback overwrites also correct its
-reputation totals.
 
 ## Extending
 
@@ -166,17 +205,18 @@ struct FixedBidder;
 impl Bidder for FixedBidder {
     fn model(&self) -> &str { "local/model" }
     fn bid<'a>(&'a self, _request: &'a BidRequest) -> BidFuture<'a> {
-        Box::pin(async { Ok(Bid {
+        Box::pin(async { Ok(vec![Bid {
             model: "local/model".into(), confidence: 0.85, cost_usd: 0.0002,
             quote: None, reported_conf: None,
-        }) })
+        }]) })
     }
 }
 ```
 
 Register it in `Ctx::new` with `bidders.push(Box::new(FixedBidder))`, replacing
 the default bidder for that configured model id. Upstream settings and prices
-still come from the model's config.
+still come from the model's config. A bidder returns a vector so it can offer
+several price/confidence options.
 
 Add a judge in `judges.rs`, then one entry in the `judges` vector in `main.rs`:
 
@@ -252,7 +292,9 @@ with open("gsm8k.jsonl") as source, open("eval/gsm8k.jsonl", "w") as target:
 Record the config, dataset, database starting state, model versions and run
 order alongside any published results. The current checks use a fake upstream
 to verify the Python client, feedback, CSV and plot pipeline; those outputs are
-not provider benchmarks.
+not provider benchmarks. Hosted models without a `/bid` endpoint exercise the
+shadow path. Testing provider estimates requires providers that supply quotes
+and outcomes that can be rated.
 
 ## Limitations
 
@@ -264,8 +306,10 @@ not provider benchmarks.
   and reasoning-token pricing. Recorded costs are estimates, not invoices.
 - Streams have no fallback or judging, and the upstream timeout is 60 seconds
   for the whole response, including a stream.
-- Cold-start confidence comes from priors. Outcomes, hashed n-grams and a
-  simple Beta posterior do not establish semantic correctness or calibration.
+- Providers start with their own confidence claims; feedback supplies the
+  evidence used to adjust them. The correction is an aggregate per model,
+  without separate calibration by prompt type or offer level. Shadow bidders
+  start from configured priors. Neither path guarantees achieved accuracy.
 - SQLite and index work run synchronously under short locks. This reference
   favours clarity over high request throughput.
 - Native bidders see the messages before they win. Hashing is lossy and is not
@@ -283,15 +327,15 @@ cargo build --release
 
 The integration tests bind ephemeral localhost ports. Tests cover selection,
 vectors, seeded sampling, feedback learning, SQLite restart and median output,
-JSON judging, fallback, response headers, field preservation, SSE and native
-bid calibration and failure cases. Formatting uses 120 columns with ordinary
-small Rust literals kept together.
+JSON judging, fallback, response headers, field preservation, SSE, provider
+offer arrays, threshold-dependent prices and feedback changing future winners.
+Formatting uses 120 columns with ordinary small Rust literals kept together.
 
 ## Related work
 
 - [RouteLLM (LMSYS)](https://github.com/lm-sys/RouteLLM) learns preference-based
-  routers; bidrouter estimates confidence from local neighbour outcomes and
-  compares per-job bids.
+  routers; bidrouter compares providers' per-job price/confidence quotes and
+  adjusts trust using buyer feedback.
 - [Liquid Inference (Architect)](https://liquidinference.ai/) runs provider price
   competition for inference; bidrouter adds an explicit success-confidence
   threshold across configured models and provider-independent shadow bids.

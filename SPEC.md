@@ -3,9 +3,11 @@
 ## Why
 
 Inference is usually priced per token. A buyer needs a job done at a stated
-confidence, with a price for that job. This protocol lets a provider quote both
-before execution. It describes an experiment, including a promise about price;
-it does not supply a payment or enforcement system.
+confidence, with a price for that job. The provider estimates its chance of
+satisfying the prompt and can offer several execution options at different
+prices and confidence levels. Buyer ratings of completed answers then adjust
+the trust placed in future estimates. This protocol includes a price commitment;
+payment and enforcement are open.
 
 ## Bid request
 
@@ -30,27 +32,44 @@ unavailable, malformed or expired quote becomes a shadow bid for the same model.
 
 ## Bid response
 
-The provider returns HTTP 200 and JSON:
+The provider returns HTTP 200 with one quote or a non-empty array of quotes:
 
 ```json
-{
-  "confidence": 0.88,
-  "price_usd": 0.00042,
-  "quote_token": "quote-7c6a",
-  "expires_at": 1796832000000
-}
+[
+  {
+    "confidence": 0.5,
+    "price_usd": 0.0001,
+    "quote_token": "budget-7c6a",
+    "expires_at": 1796947200000
+  },
+  {
+    "confidence": 0.9,
+    "price_usd": 0.0008,
+    "quote_token": "careful-7c6a",
+    "expires_at": 1796947200000
+  }
+]
 ```
 
-`confidence` is a finite probability from 0 to 1 that the answer will satisfy the
-buyer's evaluation. `price_usd` is a finite, non-negative total in US dollars.
-`quote_token` is a non-empty opaque string that is safe in an HTTP header.
-`expires_at` is Unix time in milliseconds. Use a future value when implementing
-the example.
+`confidence` is the provider's estimate, as a finite probability from 0 to 1,
+that the completed answer will satisfy the buyer's evaluation. A 0.5 offer
+predicts a 50% chance of a satisfactory answer for this prompt. `price_usd` is a
+finite, non-negative total in US dollars. `quote_token` is a non-empty opaque
+string safe in an HTTP header and unique within this response. `expires_at` is
+Unix time in milliseconds. Set a future expiry when implementing the example.
+
+Each quote token identifies its execution option, for example a different model
+configuration or compute allowance. The router compares every offer using
+confidence adjusted by feedback. It selects the cheapest qualifying offer,
+breaking price ties by confidence; if none qualifies, it selects the highest
+confidence. A lower buyer threshold can admit cheaper options. An empty array
+or any invalid, duplicated or expired offer rejects the whole response and
+uses that model's shadow bid.
 
 The quote commits the provider to serve this request at `price_usd` if redeemed
 before `expires_at`. It must cover the supplied output limit. The token should
-bind the quoted request, model, price and expiry; how the provider signs or
-stores that commitment is its choice.
+bind the quoted request, model, execution option, price and expiry; how the
+provider signs or stores that commitment is its choice.
 
 ## Redeeming
 
@@ -59,23 +78,36 @@ upstream, with `x-bid-quote: <quote_token>`. Every body field is preserved excep
 `model`, which becomes the configured model id. The provider must recognise its
 token and honour the quoted price.
 
+For fallback, bidrouter retains only the highest-ranked offer from each
+configured model and tries at most three models. It does not redeem another
+offer from a model already attempted. Only executed offers can receive outcomes.
+
 Bidrouter checks expiry when accepting a bid. There is currently no reservation,
 renewal or atomic settlement step; a quote could expire while another model is
 being tried.
 
-## Honesty
+## Feedback and honesty
 
-Buyers calibrate each configured model from attempts with known outcomes and
-native reported confidence. Bidrouter uses
+The buyer rates the completed answer with
+`POST /v1/feedback {"id": "<x-bid-id>", "ok": true|false}`. A satisfactory answer
+counts as 1 and an unsatisfactory answer as 0. Feedback updates the last
+executed attempt for that request. Unrated offers and unexecuted alternatives
+do not affect reputation.
+
+Buyers calibrate each configured model using its original reported confidence
+and known outcomes. Bidrouter uses
 `ratio = (sum(outcome) + 1) / (sum(reported_confidence) + 1)`, then
 `effective_confidence = clamp(reported_confidence * ratio, 0, 1)`.
 Overclaiming therefore lowers future effective confidence. Feedback overwrites
-replace the old observation.
+replace the old observation. With no observations the ratio is 1, so a new
+provider's estimate is initially used as given.
 
 The Brier score is the mean of `(reported_confidence - outcome)^2`; lower is
 better. Bidrouter reports it in startup logs once labelled observations exist.
 These are empirical reputation measures, not a proof of truthful bidding.
-Reputation belongs to a configured model id; aliases do not share it.
+Reputation belongs to a configured model id and is shared across its offers;
+aliases do not share it. This version has no separate calibration by offer
+level or prompt category.
 
 ## Open questions
 
