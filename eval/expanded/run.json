@@ -1,0 +1,616 @@
+{
+  "status": "complete",
+  "started_at_utc": "2026-12-09T16:09:27.057836+00:00",
+  "runtime_source_commit": "d2537198c7d3db3faf4d67edb4ac1758a5d63bad",
+  "router_binary_sha256": "407e03859498db4634be35aefd4e602d1e077d1840bcf63c510546834b5b893e",
+  "runner_sha256": "2b2bf7e1128097379fc3f45c4b561ac7bd7dce988dc5d9791200693c4d97a927",
+  "config_sha256": "e7a60d0f608032a4419ab392cb8e581a2c68d036b2eb2e9c33c2012deaddadb5",
+  "datasets": {
+    "train": {
+      "rows": 40,
+      "sha256": "963300694afe7c95e8cc20113c1c2f589476470bf98833b5bdf1b67d705d3e2f"
+    },
+    "test": {
+      "rows": 200,
+      "sha256": "4e3761e7b4c176df54a07bbd8915085b858727b6c471d2e0eeb26c32b61c0603"
+    }
+  },
+  "models": [
+    {
+      "id": "google/gemini-2.5-flash-lite",
+      "input_per_mtok": 0.1,
+      "output_per_mtok": 0.4,
+      "prior": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "openai/gpt-4.1-nano",
+      "input_per_mtok": 0.1,
+      "output_per_mtok": 0.4,
+      "prior": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "openai/gpt-4.1-mini",
+      "input_per_mtok": 0.4,
+      "output_per_mtok": 1.6,
+      "prior": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "mistralai/mistral-small-3.2-24b-instruct",
+      "input_per_mtok": 0.075,
+      "output_per_mtok": 0.2,
+      "prior": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "qwen/qwen3-30b-a3b-instruct-2507",
+      "input_per_mtok": 0.1,
+      "output_per_mtok": 0.3,
+      "prior": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "deepseek/deepseek-chat-v3-0324",
+      "input_per_mtok": 0.25,
+      "output_per_mtok": 1.0,
+      "prior": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "anthropic/claude-sonnet-4.6",
+      "input_per_mtok": 3.0,
+      "output_per_mtok": 15.0,
+      "prior": [
+        1,
+        1
+      ]
+    }
+  ],
+  "strategies": [
+    "always:google/gemini-2.5-flash-lite",
+    "always:openai/gpt-4.1-nano",
+    "always:openai/gpt-4.1-mini",
+    "always:mistralai/mistral-small-3.2-24b-instruct",
+    "always:qwen/qwen3-30b-a3b-instruct-2507",
+    "always:deepseek/deepseek-chat-v3-0324",
+    "always:anthropic/claude-sonnet-4.6",
+    "bid:0.5",
+    "bid:0.6",
+    "bid:0.7",
+    "bid:0.8",
+    "bid:0.85",
+    "bid:0.9",
+    "bid:0.95",
+    "bid:0.99"
+  ],
+  "workers": 4,
+  "max_spend_usd": 0.85,
+  "max_tokens": 256,
+  "temperature": 0,
+  "instruction": "Return only the final numeric answer, without units or explanation.",
+  "native_provider_quotes_used": false,
+  "state": "each strategy starts from an independent copy of the same labelled training database",
+  "test_feedback": "after every auction answer; no feedback for direct baseline answers",
+  "explore": false,
+  "grading": "last numeric value equals the reference; commas ignored; truncated responses fail",
+  "measurement": "direct baselines use live inference; auction thresholds replay their measured outcomes and token usage",
+  "replay": "cached correctness and usage, without response text; no extra paid inference or live routing latency",
+  "cost_method": "sum of router cost headers across attempts and retries at configured token rates",
+  "latency_method": "wall time including HTTP retries, backoff and feedback; excludes router startup",
+  "confidence_interval": "95% Wilson interval per strategy; not a paired significance test",
+  "training_cost_usd": 0.0600005,
+  "training_results": [
+    {
+      "strategy": "always:google/gemini-2.5-flash-lite",
+      "measurement": "live",
+      "accuracy": 0.2,
+      "correct": 8,
+      "n": 40,
+      "ci95_low": 0.10499989725437704,
+      "ci95_high": 0.347573063463995,
+      "total_cost_usd": 0.0004476,
+      "avg_cost_usd": 1.119e-05,
+      "median_latency_s": 0.46315106202382594,
+      "p95_latency_s": 0.7045453708386036,
+      "errors": 0,
+      "truncated": 1,
+      "numeric_only": 39,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "google/gemini-2.5-flash-lite": 40
+      }
+    },
+    {
+      "strategy": "always:openai/gpt-4.1-nano",
+      "measurement": "live",
+      "accuracy": 0.15,
+      "correct": 6,
+      "n": 40,
+      "ci95_low": 0.07061187717320358,
+      "ci95_high": 0.2907232436648971,
+      "total_cost_usd": 0.0003511,
+      "avg_cost_usd": 8.7775e-06,
+      "median_latency_s": 0.9203853545477614,
+      "p95_latency_s": 1.2631682601000642,
+      "errors": 0,
+      "truncated": 0,
+      "numeric_only": 37,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "openai/gpt-4.1-nano": 40
+      }
+    },
+    {
+      "strategy": "always:openai/gpt-4.1-mini",
+      "measurement": "live",
+      "accuracy": 0.375,
+      "correct": 15,
+      "n": 40,
+      "ci95_low": 0.24222979167233266,
+      "ci95_high": 0.5296756086269889,
+      "total_cost_usd": 0.0013996,
+      "avg_cost_usd": 3.499e-05,
+      "median_latency_s": 1.1253319375100546,
+      "p95_latency_s": 1.4577027208113575,
+      "errors": 0,
+      "truncated": 0,
+      "numeric_only": 40,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "openai/gpt-4.1-mini": 40
+      }
+    },
+    {
+      "strategy": "always:mistralai/mistral-small-3.2-24b-instruct",
+      "measurement": "live",
+      "accuracy": 0.45,
+      "correct": 18,
+      "n": 40,
+      "ci95_low": 0.3070530781090492,
+      "ci95_high": 0.6017090820106794,
+      "total_cost_usd": 0.0015910499999999999,
+      "avg_cost_usd": 3.977625e-05,
+      "median_latency_s": 5.569966792012565,
+      "p95_latency_s": 10.198006112221629,
+      "errors": 0,
+      "truncated": 13,
+      "numeric_only": 9,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "mistralai/mistral-small-3.2-24b-instruct": 40
+      }
+    },
+    {
+      "strategy": "always:qwen/qwen3-30b-a3b-instruct-2507",
+      "measurement": "live",
+      "accuracy": 0.575,
+      "correct": 23,
+      "n": 40,
+      "ci95_low": 0.42195068541991065,
+      "ci95_high": 0.7149060744004962,
+      "total_cost_usd": 0.0007164,
+      "avg_cost_usd": 1.791e-05,
+      "median_latency_s": 0.8553731039864942,
+      "p95_latency_s": 3.694572007999519,
+      "errors": 0,
+      "truncated": 1,
+      "numeric_only": 24,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "qwen/qwen3-30b-a3b-instruct-2507": 40
+      }
+    },
+    {
+      "strategy": "always:deepseek/deepseek-chat-v3-0324",
+      "measurement": "live",
+      "accuracy": 0.525,
+      "correct": 21,
+      "n": 40,
+      "ci95_low": 0.3749736210669248,
+      "ci95_high": 0.670645298873211,
+      "total_cost_usd": 0.00336975,
+      "avg_cost_usd": 8.424375e-05,
+      "median_latency_s": 4.023390187998302,
+      "p95_latency_s": 38.4360986044048,
+      "errors": 1,
+      "truncated": 7,
+      "numeric_only": 28,
+      "retries": 20,
+      "fallbacks": 0,
+      "winners": {
+        "deepseek/deepseek-chat-v3-0324": 40
+      }
+    },
+    {
+      "strategy": "always:anthropic/claude-sonnet-4.6",
+      "measurement": "live",
+      "accuracy": 1.0,
+      "correct": 40,
+      "n": 40,
+      "ci95_low": 0.9123783988027135,
+      "ci95_high": 1.0000000000000002,
+      "total_cost_usd": 0.052125,
+      "avg_cost_usd": 0.001303125,
+      "median_latency_s": 1.7960113954613917,
+      "p95_latency_s": 3.5012518222734763,
+      "errors": 0,
+      "truncated": 0,
+      "numeric_only": 1,
+      "retries": 4,
+      "fallbacks": 0,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 40
+      }
+    }
+  ],
+  "finished_at_utc": "2026-12-09T16:36:34.723086+00:00",
+  "results": [
+    {
+      "strategy": "always:google/gemini-2.5-flash-lite",
+      "measurement": "live",
+      "accuracy": 0.31,
+      "correct": 62,
+      "n": 200,
+      "ci95_low": 0.2499894483607809,
+      "ci95_high": 0.37717177566258037,
+      "total_cost_usd": 0.0018064,
+      "avg_cost_usd": 9.032000000000001e-06,
+      "median_latency_s": 0.522984582989011,
+      "p95_latency_s": 0.8241205160913521,
+      "errors": 0,
+      "truncated": 1,
+      "numeric_only": 198,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "google/gemini-2.5-flash-lite": 200
+      }
+    },
+    {
+      "strategy": "always:openai/gpt-4.1-nano",
+      "measurement": "live",
+      "accuracy": 0.23,
+      "correct": 46,
+      "n": 200,
+      "ci95_low": 0.17709343259068805,
+      "ci95_high": 0.2930830436530359,
+      "total_cost_usd": 0.0019858,
+      "avg_cost_usd": 9.929e-06,
+      "median_latency_s": 0.9985190625302494,
+      "p95_latency_s": 1.5538460999028756,
+      "errors": 0,
+      "truncated": 1,
+      "numeric_only": 177,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "openai/gpt-4.1-nano": 200
+      }
+    },
+    {
+      "strategy": "always:openai/gpt-4.1-mini",
+      "measurement": "live",
+      "accuracy": 0.46,
+      "correct": 92,
+      "n": 200,
+      "ci95_low": 0.39233051799971463,
+      "ci95_high": 0.5291771081104667,
+      "total_cost_usd": 0.0068168000000000005,
+      "avg_cost_usd": 3.4084e-05,
+      "median_latency_s": 1.056568541971501,
+      "p95_latency_s": 1.5723467482719569,
+      "errors": 0,
+      "truncated": 0,
+      "numeric_only": 200,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "openai/gpt-4.1-mini": 200
+      }
+    },
+    {
+      "strategy": "always:mistralai/mistral-small-3.2-24b-instruct",
+      "measurement": "live",
+      "accuracy": 0.505,
+      "correct": 101,
+      "n": 200,
+      "ci95_low": 0.43627000033527485,
+      "ci95_high": 0.5735415464009526,
+      "total_cost_usd": 0.00663485,
+      "avg_cost_usd": 3.317425e-05,
+      "median_latency_s": 4.826916521007661,
+      "p95_latency_s": 13.827597431262252,
+      "errors": 0,
+      "truncated": 43,
+      "numeric_only": 59,
+      "retries": 4,
+      "fallbacks": 0,
+      "winners": {
+        "mistralai/mistral-small-3.2-24b-instruct": 200
+      }
+    },
+    {
+      "strategy": "always:qwen/qwen3-30b-a3b-instruct-2507",
+      "measurement": "live",
+      "accuracy": 0.62,
+      "correct": 124,
+      "n": 200,
+      "ci95_low": 0.5510671801561923,
+      "ci95_high": 0.6844099415132637,
+      "total_cost_usd": 0.0040216,
+      "avg_cost_usd": 2.0108e-05,
+      "median_latency_s": 0.6591331250383519,
+      "p95_latency_s": 3.193520358629755,
+      "errors": 0,
+      "truncated": 4,
+      "numeric_only": 99,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "qwen/qwen3-30b-a3b-instruct-2507": 200
+      }
+    },
+    {
+      "strategy": "always:deepseek/deepseek-chat-v3-0324",
+      "measurement": "live",
+      "accuracy": 0.66,
+      "correct": 132,
+      "n": 200,
+      "ci95_low": 0.5918849552683626,
+      "ci95_high": 0.7220845402909121,
+      "total_cost_usd": 0.01300275,
+      "avg_cost_usd": 6.501375000000001e-05,
+      "median_latency_s": 2.418530353985261,
+      "p95_latency_s": 23.23314318807092,
+      "errors": 0,
+      "truncated": 18,
+      "numeric_only": 161,
+      "retries": 19,
+      "fallbacks": 0,
+      "winners": {
+        "deepseek/deepseek-chat-v3-0324": 200
+      }
+    },
+    {
+      "strategy": "always:anthropic/claude-sonnet-4.6",
+      "measurement": "live",
+      "accuracy": 0.975,
+      "correct": 195,
+      "n": 200,
+      "ci95_low": 0.942821659593358,
+      "ci95_high": 0.9892752803482386,
+      "total_cost_usd": 0.248727,
+      "avg_cost_usd": 0.001243635,
+      "median_latency_s": 1.871465708478354,
+      "p95_latency_s": 8.33171434335527,
+      "errors": 0,
+      "truncated": 2,
+      "numeric_only": 7,
+      "retries": 54,
+      "fallbacks": 0,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 200
+      }
+    },
+    {
+      "strategy": "bid:0.5",
+      "measurement": "replay",
+      "accuracy": 0.665,
+      "correct": 133,
+      "n": 200,
+      "ci95_low": 0.5970219120796653,
+      "ci95_high": 0.7267591302158368,
+      "total_cost_usd": 0.01431195,
+      "avg_cost_usd": 7.155975e-05,
+      "median_latency_s": null,
+      "p95_latency_s": null,
+      "errors": 0,
+      "truncated": 4,
+      "numeric_only": 93,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "qwen/qwen3-30b-a3b-instruct-2507": 179,
+        "anthropic/claude-sonnet-4.6": 9,
+        "deepseek/deepseek-chat-v3-0324": 7,
+        "mistralai/mistral-small-3.2-24b-instruct": 5
+      }
+    },
+    {
+      "strategy": "bid:0.6",
+      "measurement": "replay",
+      "accuracy": 0.86,
+      "correct": 172,
+      "n": 200,
+      "ci95_low": 0.8051011913429243,
+      "ci95_high": 0.9013301736654437,
+      "total_cost_usd": 0.153094275,
+      "avg_cost_usd": 0.000765471375,
+      "median_latency_s": null,
+      "p95_latency_s": null,
+      "errors": 0,
+      "truncated": 1,
+      "numeric_only": 37,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 123,
+        "qwen/qwen3-30b-a3b-instruct-2507": 74,
+        "mistralai/mistral-small-3.2-24b-instruct": 3
+      }
+    },
+    {
+      "strategy": "bid:0.7",
+      "measurement": "replay",
+      "accuracy": 0.975,
+      "correct": 195,
+      "n": 200,
+      "ci95_low": 0.942821659593358,
+      "ci95_high": 0.9892752803482386,
+      "total_cost_usd": 0.248727,
+      "avg_cost_usd": 0.001243635,
+      "median_latency_s": null,
+      "p95_latency_s": null,
+      "errors": 0,
+      "truncated": 2,
+      "numeric_only": 7,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 200
+      }
+    },
+    {
+      "strategy": "bid:0.8",
+      "measurement": "replay",
+      "accuracy": 0.975,
+      "correct": 195,
+      "n": 200,
+      "ci95_low": 0.942821659593358,
+      "ci95_high": 0.9892752803482386,
+      "total_cost_usd": 0.248727,
+      "avg_cost_usd": 0.001243635,
+      "median_latency_s": null,
+      "p95_latency_s": null,
+      "errors": 0,
+      "truncated": 2,
+      "numeric_only": 7,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 200
+      }
+    },
+    {
+      "strategy": "bid:0.85",
+      "measurement": "replay",
+      "accuracy": 0.975,
+      "correct": 195,
+      "n": 200,
+      "ci95_low": 0.942821659593358,
+      "ci95_high": 0.9892752803482386,
+      "total_cost_usd": 0.248727,
+      "avg_cost_usd": 0.001243635,
+      "median_latency_s": null,
+      "p95_latency_s": null,
+      "errors": 0,
+      "truncated": 2,
+      "numeric_only": 7,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 200
+      }
+    },
+    {
+      "strategy": "bid:0.9",
+      "measurement": "replay",
+      "accuracy": 0.975,
+      "correct": 195,
+      "n": 200,
+      "ci95_low": 0.942821659593358,
+      "ci95_high": 0.9892752803482386,
+      "total_cost_usd": 0.248727,
+      "avg_cost_usd": 0.001243635,
+      "median_latency_s": null,
+      "p95_latency_s": null,
+      "errors": 0,
+      "truncated": 2,
+      "numeric_only": 7,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 200
+      }
+    },
+    {
+      "strategy": "bid:0.95",
+      "measurement": "replay",
+      "accuracy": 0.975,
+      "correct": 195,
+      "n": 200,
+      "ci95_low": 0.942821659593358,
+      "ci95_high": 0.9892752803482386,
+      "total_cost_usd": 0.248727,
+      "avg_cost_usd": 0.001243635,
+      "median_latency_s": null,
+      "p95_latency_s": null,
+      "errors": 0,
+      "truncated": 2,
+      "numeric_only": 7,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 200
+      }
+    },
+    {
+      "strategy": "bid:0.99",
+      "measurement": "replay",
+      "accuracy": 0.975,
+      "correct": 195,
+      "n": 200,
+      "ci95_low": 0.942821659593358,
+      "ci95_high": 0.9892752803482386,
+      "total_cost_usd": 0.248727,
+      "avg_cost_usd": 0.001243635,
+      "median_latency_s": null,
+      "p95_latency_s": null,
+      "errors": 0,
+      "truncated": 2,
+      "numeric_only": 7,
+      "retries": 0,
+      "fallbacks": 0,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 200
+      }
+    }
+  ],
+  "live_evaluation_cost_usd": 0.2829952,
+  "replayed_evaluation_cost_usd": 1.659768225,
+  "spending_guard_accounted_usd": 0.37743588750000084,
+  "provider_charges": {
+    "source": "https://openrouter.ai/api/v1/key",
+    "checked_at_utc": "2026-12-09T16:37:30.486172+00:00",
+    "usage_before_whole_expansion_usd": 0.0088483,
+    "usage_before_completed_run_usd": 0.060952685,
+    "usage_after_completed_run_usd": 0.43838855,
+    "completed_run_usage_usd": 0.377435865,
+    "whole_expansion_usage_usd": 0.42954025,
+    "discarded_attempt_and_diagnostics_usage_usd": 0.052104385,
+    "recorded_live_plus_training_usd": 0.3429957,
+    "provider_delta_minus_recorded_usd": 0.03444016499999997,
+    "key_lifetime_limit_usd": 1,
+    "key_remaining_limit_usd": 0.56161145,
+    "provider_delta_minus_spending_guard_usd": -2.2500000862457625e-08,
+    "billing_note": "Configured token rates underestimated the provider charge; no per-model billing attribution is claimed."
+  },
+  "live_upstream_attempts": 1781,
+  "replay_upstream_attempts": 1600,
+  "validation": {
+    "controlled_fixture": "passed final-number grading, independent snapshots, HTTP 429 accounting and replay without further provider calls",
+    "fixture_live_answers": 10,
+    "fixture_replay_decisions": 6,
+    "fixture_rate_limit_retries": 2,
+    "preliminary_run": "training-only attempt discarded because whole-response grading rejected explanatory answers; published run uses fresh databases"
+  }
+}
