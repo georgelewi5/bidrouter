@@ -2,16 +2,12 @@ pub type Vector = [f32; 512];
 
 pub fn embed(text: &str) -> Vector {
     let lowercase = text.to_lowercase();
-    let words: Vec<_> = lowercase
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
+    let words: Vec<_> = lowercase.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
     let mut vector = [0.0; 512];
-    let features = words.iter().map(|word| word.to_string()).chain(
-        words
-            .windows(2)
-            .map(|pair| format!("{} {}", pair[0], pair[1])),
-    );
+    let features = words
+        .iter()
+        .map(|word| word.to_string())
+        .chain(words.windows(2).map(|pair| format!("{} {}", pair[0], pair[1])));
     for feature in features {
         let mut hash = 0xcbf29ce484222325_u64;
         for byte in feature.bytes() {

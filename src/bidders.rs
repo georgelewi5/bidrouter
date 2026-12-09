@@ -39,11 +39,7 @@ impl BidRequest {
         let items = messages.as_array().expect("messages validated");
         let last_user = items.iter().rfind(|message| message["role"] == "user");
         let mut text = String::new();
-        for message in items
-            .iter()
-            .filter(|message| message["role"] == "system")
-            .chain(last_user)
-        {
+        for message in items.iter().filter(|message| message["role"] == "system").chain(last_user) {
             match &message["content"] {
                 Value::String(content) => text.push_str(content),
                 Value::Array(parts) => {
@@ -106,10 +102,7 @@ impl Bidder for ShadowBidder {
             } else {
                 alpha / (alpha + beta)
             };
-            let output = self
-                .store
-                .median_output(self.model())?
-                .unwrap_or(request.max_tokens);
+            let output = self.store.median_output(self.model())?.unwrap_or(request.max_tokens);
             Ok(Bid {
                 model: self.model.id.clone(),
                 confidence,
@@ -142,24 +135,42 @@ impl Bidder for NativeBidder {
     fn bid<'a>(&'a self, request: &'a BidRequest) -> BidFuture<'a> {
         Box::pin(async move {
             let quoted = async {
-                let response = self.client.post(self.shadow.model.bid_url.as_ref().context("missing bid url")?)
+                let response = self
+                    .client
+                    .post(self.shadow.model.bid_url.as_ref().context("missing bid url")?)
                     .timeout(Duration::from_millis(300))
-                    .json(&json!({"messages":request.messages,"prompt_vec":request.vector.as_slice(),"in_tokens":request.in_tokens,"max_tokens":request.max_tokens}))
-                    .send().await.context("native bid request failed")?
-                    .error_for_status().context("native bidder declined")?;
+                    .json(&json!({
+                        "messages": request.messages, "prompt_vec": request.vector.as_slice(),
+                        "in_tokens": request.in_tokens, "max_tokens": request.max_tokens
+                    }))
+                    .send()
+                    .await
+                    .context("native bid request failed")?
+                    .error_for_status()
+                    .context("native bidder declined")?;
                 let quote: Quote = response.json().await.context("invalid native bid json")?;
-                ensure!(quote.confidence.is_finite() && (0.0..=1.0).contains(&quote.confidence), "invalid native confidence");
+                ensure!(
+                    quote.confidence.is_finite() && (0.0..=1.0).contains(&quote.confidence),
+                    "invalid native confidence"
+                );
                 ensure!(quote.price_usd.is_finite() && quote.price_usd >= 0.0, "invalid native price");
                 ensure!(!quote.quote_token.is_empty(), "empty quote token");
                 reqwest::header::HeaderValue::from_str(&quote.quote_token).context("invalid quote token")?;
-                ensure!(u128::from(quote.expires_at) > SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(), "expired native bid");
+                ensure!(
+                    u128::from(quote.expires_at) > SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
+                    "expired native bid"
+                );
                 let (ratio, _) = self.shadow.store.reputation(self.model());
                 // A smoothed empirical ratio penalises overclaiming without another learned model.
                 Ok::<_, anyhow::Error>(Bid {
-                    model: self.model().into(), confidence: (quote.confidence * ratio).clamp(0.0, 1.0),
-                    cost_usd: quote.price_usd, quote: Some(quote.quote_token), reported_conf: Some(quote.confidence),
+                    model: self.model().into(),
+                    confidence: (quote.confidence * ratio).clamp(0.0, 1.0),
+                    cost_usd: quote.price_usd,
+                    quote: Some(quote.quote_token),
+                    reported_conf: Some(quote.confidence),
                 })
-            }.await;
+            }
+            .await;
             match quoted {
                 Ok(bid) => Ok(bid),
                 Err(error) => {
@@ -180,16 +191,9 @@ mod tests {
     #[tokio::test]
     async fn feedback_changes_posterior_and_seeded_samples_repeat() {
         let store = Arc::new(Store::open(":memory:").unwrap());
-        let model: Model =
-            toml::from_str("id='test'\ninput_per_mtok=1.0\noutput_per_mtok=2.0").unwrap();
-        let bidder = ShadowBidder {
-            model,
-            store: store.clone(),
-            explore: false,
-            seed: AtomicU64::new(42),
-        };
-        let request =
-            BidRequest::new(&json!({"messages":[{"role":"user","content":"two plus two"}]}));
+        let model: Model = toml::from_str("id='test'\ninput_per_mtok=1.0\noutput_per_mtok=2.0").unwrap();
+        let bidder = ShadowBidder { model, store: store.clone(), explore: false, seed: AtomicU64::new(42) };
+        let request = BidRequest::new(&json!({"messages":[{"role":"user","content":"two plus two"}]}));
         assert_eq!(bidder.bid(&request).await.unwrap().confidence, 0.5);
         store
             .record(Record {
@@ -208,10 +212,7 @@ mod tests {
         assert!(store.feedback("feedback", false).unwrap());
         assert!(bidder.bid(&request).await.unwrap().confidence < 0.4);
         assert_eq!(store.neighbours("test", &request.vector, 20).len(), 1);
-        let sampled = ShadowBidder {
-            explore: true,
-            ..bidder
-        };
+        let sampled = ShadowBidder { explore: true, ..bidder };
         let first = sampled.bid(&request).await.unwrap().confidence;
         sampled.seed.store(42, Ordering::Relaxed);
         assert_eq!(first, sampled.bid(&request).await.unwrap().confidence);
