@@ -1,0 +1,31 @@
+listen = "127.0.0.1:8080"
+upstream = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+db = "bidrouter.db"
+default_threshold = 0.8
+explore = true
+
+[[model]]
+id = "google/gemini-2.5-flash"
+input_per_mtok = 0.30
+output_per_mtok = 2.50
+
+[[model]]
+id = "anthropic/claude-sonnet-4"
+input_per_mtok = 3.00
+output_per_mtok = 15.00
+prior = [8, 2]
+
+[[model]]
+id = "llama3.1:8b"
+upstream = "http://localhost:11434/v1"
+api_key_env = ""
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+
+# Uncomment once a provider implements Bid protocol v0.
+# [[model]]
+# id = "some-provider/model-x"
+# bid_url = "https://provider.example/bid"
+# input_per_mtok = 1.0
+# output_per_mtok = 3.0

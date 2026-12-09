@@ -1,0 +1,21 @@
+[package]
+name = "bidrouter"
+version = "0.1.0"
+edition = "2021"
+default-run = "bidrouter"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rand = "0.8"
+rand_distr = "0.4"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4"] }
