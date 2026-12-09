@@ -1,6 +1,6 @@
 use crate::embed::{cosine, Vector};
 use anyhow::{ensure, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, Row};
 use std::sync::{Mutex, RwLock};
 
 pub struct Record {

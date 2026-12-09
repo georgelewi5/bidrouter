@@ -3,10 +3,11 @@ use crate::{
     store::Store,
     ChatRequest, Model,
 };
-use anyhow::Result;
+use anyhow::{ensure, Context, Result};
 use rand::{rngs::StdRng, SeedableRng};
 use rand_distr::{Beta, Distribution};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{json, Value};
 use std::{
     future::Future,
     pin::Pin,
@@ -14,6 +15,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc,
     },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 pub struct Bid {
@@ -115,6 +117,56 @@ impl Bidder for ShadowBidder {
                 quote: None,
                 reported_conf: None,
             })
+        })
+    }
+}
+
+pub struct NativeBidder {
+    pub shadow: ShadowBidder,
+    pub client: reqwest::Client,
+}
+
+#[derive(Deserialize)]
+struct Quote {
+    confidence: f64,
+    price_usd: f64,
+    quote_token: String,
+    expires_at: u64,
+}
+
+impl Bidder for NativeBidder {
+    fn model(&self) -> &str {
+        self.shadow.model()
+    }
+
+    fn bid<'a>(&'a self, request: &'a BidRequest) -> BidFuture<'a> {
+        Box::pin(async move {
+            let quoted = async {
+                let response = self.client.post(self.shadow.model.bid_url.as_ref().context("missing bid url")?)
+                    .timeout(Duration::from_millis(300))
+                    .json(&json!({"messages":request.messages,"prompt_vec":request.vector.as_slice(),"in_tokens":request.in_tokens,"max_tokens":request.max_tokens}))
+                    .send().await.context("native bid request failed")?
+                    .error_for_status().context("native bidder declined")?;
+                let quote: Quote = response.json().await.context("invalid native bid json")?;
+                ensure!(quote.confidence.is_finite() && (0.0..=1.0).contains(&quote.confidence), "invalid native confidence");
+                ensure!(quote.price_usd.is_finite() && quote.price_usd >= 0.0, "invalid native price");
+                ensure!(!quote.quote_token.is_empty(), "empty quote token");
+                reqwest::header::HeaderValue::from_str(&quote.quote_token).context("invalid quote token")?;
+                ensure!(u128::from(quote.expires_at) > SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(), "expired native bid");
+                let (ratio, _) = self.shadow.store.reputation(self.model());
+                // A smoothed empirical ratio penalises overclaiming without another learned model.
+                Ok::<_, anyhow::Error>(Bid {
+                    model: self.model().into(), confidence: (quote.confidence * ratio).clamp(0.0, 1.0),
+                    cost_usd: quote.price_usd, quote: Some(quote.quote_token), reported_conf: Some(quote.confidence),
+                })
+            }.await;
+            match quoted {
+                Ok(bid) => Ok(bid),
+                Err(error) => {
+                    tracing::debug!(model = self.model(), %error, "using shadow bid");
+                    self.shadow.bid(request).await
+                }
+            }
         })
     }
 }

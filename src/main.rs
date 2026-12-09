@@ -77,12 +77,27 @@ impl Ctx {
             .model
             .iter()
             .map(|model| {
-                Box::new(bidders::ShadowBidder {
+                let shadow = bidders::ShadowBidder {
                     model: model.clone(),
                     store: store.clone(),
                     explore: config.explore,
                     seed: AtomicU64::new(rand::random()),
-                }) as Box<dyn bidders::Bidder>
+                };
+                let (calibration_ratio, brier) = store.reputation(&model.id);
+                tracing::info!(
+                    model = model.id,
+                    calibration_ratio,
+                    ?brier,
+                    "bidder reputation"
+                );
+                if model.bid_url.is_some() {
+                    Box::new(bidders::NativeBidder {
+                        shadow,
+                        client: client.clone(),
+                    }) as Box<dyn bidders::Bidder>
+                } else {
+                    Box::new(shadow) as Box<dyn bidders::Bidder>
+                }
             })
             .collect();
         Ok(Arc::new(Self {
