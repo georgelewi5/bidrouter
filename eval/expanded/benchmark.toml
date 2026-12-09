@@ -1,0 +1,50 @@
+# Expanded live evaluation: shadow estimates with deterministic posterior means.
+# The runner supplies a separate database for each strategy.
+listen = "127.0.0.1:18080"
+upstream = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+db = "eval/expanded/benchmark.db"
+default_threshold = 0.8
+explore = false
+
+[[model]]
+id = "google/gemini-2.5-flash-lite"
+input_per_mtok = 0.100000
+output_per_mtok = 0.400000
+prior = [1, 1]
+
+[[model]]
+id = "openai/gpt-4.1-nano"
+input_per_mtok = 0.100000
+output_per_mtok = 0.400000
+prior = [1, 1]
+
+[[model]]
+id = "openai/gpt-4.1-mini"
+input_per_mtok = 0.400000
+output_per_mtok = 1.600000
+prior = [1, 1]
+
+[[model]]
+id = "mistralai/mistral-small-3.2-24b-instruct"
+input_per_mtok = 0.075000
+output_per_mtok = 0.200000
+prior = [1, 1]
+
+[[model]]
+id = "qwen/qwen3-30b-a3b-instruct-2507"
+input_per_mtok = 0.100000
+output_per_mtok = 0.300000
+prior = [1, 1]
+
+[[model]]
+id = "deepseek/deepseek-chat-v3-0324"
+input_per_mtok = 0.250000
+output_per_mtok = 1.000000
+prior = [1, 1]
+
+[[model]]
+id = "anthropic/claude-sonnet-4.6"
+input_per_mtok = 3.000000
+output_per_mtok = 15.000000
+prior = [1, 1]

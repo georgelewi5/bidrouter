@@ -5,3 +5,4 @@
 *.db-*
 /eval/results.csv
 /eval/chart.png
+__pycache__/
