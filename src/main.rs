@@ -1,7 +1,18 @@
 use anyhow::{bail, Context, Result};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
 use serde::Deserialize;
-use serde_json::Value;
-use std::{collections::HashSet, sync::Arc};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    sync::{atomic::AtomicU64, Arc},
+    time::Duration,
+};
 
 mod auction;
 mod bidders;
@@ -50,6 +61,35 @@ struct Ctx {
     client: reqwest::Client,
     store: Arc<store::Store>,
     bidders: Vec<Box<dyn bidders::Bidder>>,
+}
+
+impl Ctx {
+    fn new(config: Config) -> Result<Arc<Self>> {
+        config.validate()?;
+        let store = Arc::new(store::Store::open(&config.db)?);
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .build()
+            .context("cannot create upstream client")?;
+        let bidders = config
+            .model
+            .iter()
+            .map(|model| {
+                Box::new(bidders::ShadowBidder {
+                    model: model.clone(),
+                    store: store.clone(),
+                    explore: config.explore,
+                    seed: AtomicU64::new(rand::random()),
+                }) as Box<dyn bidders::Bidder>
+            })
+            .collect();
+        Ok(Arc::new(Self {
+            config,
+            client,
+            store,
+            bidders,
+        }))
+    }
 }
 
 impl Config {
@@ -129,7 +169,105 @@ async fn main() -> Result<()> {
         &std::fs::read_to_string(&path).with_context(|| format!("cannot read config {path}"))?,
     )
     .context("invalid config")?;
-    config.validate()?;
-    tracing::info!(listen = config.listen, "configuration loaded");
+    let ctx = Ctx::new(config)?;
+    let listener = tokio::net::TcpListener::bind(&ctx.config.listen)
+        .await
+        .context("cannot bind listen address")?;
+    tracing::info!(listen = %listener.local_addr()?, "bidrouter listening");
+    axum::serve(listener, app(ctx))
+        .await
+        .context("server failed")?;
     Ok(())
+}
+
+fn app(ctx: Arc<Ctx>) -> Router {
+    Router::new()
+        .route("/v1/chat/completions", post(chat))
+        .route("/v1/feedback", post(feedback))
+        .route("/v1/models", get(models))
+        .with_state(ctx)
+}
+
+fn error(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        Json(json!({"error":{"message":message,"type":"bidrouter_error"}})),
+    )
+        .into_response()
+}
+
+async fn chat(State(ctx): State<Arc<Ctx>>, Json(request): Json<ChatRequest>) -> Response {
+    let Some(model) = request["model"].as_str() else {
+        return error(StatusCode::BAD_REQUEST, "model must be a string");
+    };
+    if !request["messages"]
+        .as_array()
+        .is_some_and(|messages| !messages.is_empty())
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "messages must be a non-empty array",
+        );
+    }
+    if request
+        .get("stream")
+        .is_some_and(|stream| !stream.is_boolean())
+    {
+        return error(StatusCode::BAD_REQUEST, "stream must be a boolean");
+    }
+    let threshold = if model == "bid" {
+        ctx.config.default_threshold
+    } else if let Some(value) = model.strip_prefix("bid:") {
+        match value.parse::<f64>() {
+            Ok(value) if value > 0.0 && value <= 1.0 => value,
+            _ => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "bid threshold must be greater than 0 and at most 1",
+                )
+            }
+        }
+    } else if ctx
+        .config
+        .model
+        .iter()
+        .any(|configured| configured.id == model)
+    {
+        1.0
+    } else {
+        return error(StatusCode::BAD_REQUEST, "unknown model");
+    };
+    match auction::run(&request, threshold, &ctx).await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::error!(%error, "chat request failed");
+            self::error(StatusCode::BAD_GATEWAY, "routing failed")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Feedback {
+    id: String,
+    ok: bool,
+}
+
+async fn feedback(State(ctx): State<Arc<Ctx>>, Json(feedback): Json<Feedback>) -> Response {
+    match ctx.store.feedback(&feedback.id, feedback.ok) {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => error(StatusCode::NOT_FOUND, "unknown request id"),
+        Err(error) => {
+            tracing::error!(%error, "feedback failed");
+            self::error(StatusCode::INTERNAL_SERVER_ERROR, "cannot save feedback")
+        }
+    }
+}
+
+async fn models(State(ctx): State<Arc<Ctx>>) -> Json<Value> {
+    let mut models: Vec<_> = ctx.config.model.iter().map(|model| json!({
+        "id":model.id, "object":"model", "created":0, "owned_by":"bidrouter",
+        "pricing":{"input_per_mtok":model.input_per_mtok,"output_per_mtok":model.output_per_mtok}
+    })).collect();
+    models.push(json!({"id":"bid","object":"model","created":0,"owned_by":"bidrouter"}));
+    Json(json!({"object":"list","data":models}))
 }
