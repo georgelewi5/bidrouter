@@ -89,16 +89,26 @@ async fn main() -> Result<()> {
         let model = strategy.strip_prefix("always:").unwrap_or(&strategy);
         let (mut correct, mut cost, mut n) = (0, 0.0, 0);
         for (index, row) in rows.iter().enumerate() {
-            let response = client
-                .post(format!("{url}/v1/chat/completions"))
-                .json(&json!({
-                    "model": model, "max_tokens": 128,
-                    "messages": [{"role":"user","content":format!("{}\nReply with only the answer.",row.prompt)}]
-                }))
-                .send()
-                .await
-                .context("evaluation request failed")?
-                .error_for_status()?;
+            let mut retries = 0;
+            let response = loop {
+                let response = client
+                    .post(format!("{url}/v1/chat/completions"))
+                    .json(&json!({
+                        "model": model, "max_tokens": 128,
+                        "messages": [{"role":"user","content":format!("{}\nReply with only the answer.",row.prompt)}]
+                    }))
+                    .send()
+                    .await
+                    .context("evaluation request failed")?;
+                if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS || retries == 5 {
+                    break response.error_for_status()?;
+                }
+                let seconds = 2_u64 << retries;
+                eprintln!("rate limited for {strategy}, row {}; retrying in {seconds}s", index + 1);
+                drop(response);
+                tokio::time::sleep(Duration::from_secs(seconds)).await;
+                retries += 1;
+            };
             let id = response.headers().get("x-bid-id").context("missing x-bid-id")?.to_str()?.to_string();
             let row_cost: f64 =
                 response.headers().get("x-bid-cost-usd").context("missing x-bid-cost-usd")?.to_str()?.parse()?;

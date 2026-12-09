@@ -263,7 +263,7 @@ explicitly when comparing quality:
 
 ```sh
 cargo run --bin eval -- --url http://127.0.0.1:8080 \
-  --strongest anthropic/claude-sonnet-4 --cheapest google/gemini-2.5-flash \
+  --strongest anthropic/claude-sonnet-4.6 --cheapest google/gemini-2.5-flash-lite \
   --warmup 5 --data eval/sample.jsonl
 ```
 
@@ -273,6 +273,11 @@ measurement. The first N warmup rows send feedback but are excluded from each
 strategy's results. Every measured `bid:*` row also sends grader feedback.
 All strategies use the same router and accumulate learning in the listed order.
 Use fresh databases and separate runs for isolated comparisons.
+
+On a 429 response, the evaluator retries the same row up to five times, waiting
+2, 4, 8, 16 and 32 seconds. Other HTTP errors stop the run. Retried requests
+remain logged by the router and can affect its learned confidence; the final
+successful response supplies the row's accuracy and recorded cost.
 
 The grader matches the final number, or a short answer after normalising
 whitespace, punctuation and case. Thirty tiny examples check the workflow;
