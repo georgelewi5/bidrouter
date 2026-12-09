@@ -111,9 +111,7 @@ impl Bidder for ShadowBidder {
             Ok(Bid {
                 model: self.model.id.clone(),
                 confidence,
-                cost_usd: (request.in_tokens as f64 * self.model.input_per_mtok.unwrap()
-                    + output as f64 * self.model.output_per_mtok.unwrap())
-                    / 1_000_000.0,
+                cost_usd: self.model.cost(request.in_tokens, output),
                 quote: None,
                 reported_conf: None,
             })

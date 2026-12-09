@@ -3,9 +3,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashSet, sync::Arc};
 
+mod auction;
+mod bidders;
 mod embed;
 mod store;
-mod bidders;
 
 type ChatRequest = Value;
 
@@ -21,6 +22,14 @@ struct Model {
     bid_url: Option<String>,
 }
 
+impl Model {
+    fn cost(&self, input: u64, output: u64) -> f64 {
+        (input as f64 * self.input_per_mtok.unwrap()
+            + output as f64 * self.output_per_mtok.unwrap())
+            / 1_000_000.0
+    }
+}
+
 fn default_prior() -> [f64; 2] {
     [1.0, 1.0]
 }
@@ -34,6 +43,13 @@ struct Config {
     default_threshold: f64,
     explore: bool,
     model: Vec<Model>,
+}
+
+struct Ctx {
+    config: Config,
+    client: reqwest::Client,
+    store: Arc<store::Store>,
+    bidders: Vec<Box<dyn bidders::Bidder>>,
 }
 
 impl Config {
