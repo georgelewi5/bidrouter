@@ -5,6 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 
 mod embed;
 mod store;
+mod bidders;
 
 type ChatRequest = Value;
 
