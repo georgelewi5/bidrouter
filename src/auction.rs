@@ -97,8 +97,9 @@ pub async fn run(request: &ChatRequest, threshold: f64, ctx: &Ctx) -> Result<Res
         .join(";");
     let bids = rank(bids, threshold);
     let id = Uuid::new_v4().to_string();
+    let streaming = request["stream"] == true;
     let mut last = None;
-    for (index, bid) in bids.iter().take(3).enumerate() {
+    for (index, bid) in bids.iter().take(if streaming { 1 } else { 3 }).enumerate() {
         let model = ctx
             .config
             .model
@@ -127,16 +128,39 @@ pub async fn run(request: &ChatRequest, threshold: f64, ctx: &Ctx) -> Result<Res
         if let Some(quote) = &bid.quote {
             forward = forward.header("x-bid-quote", quote);
         }
-        let received = async {
-            let response = forward.send().await.context("upstream request failed")?;
-            let status = response.status();
-            let body = response
-                .json::<ChatRequest>()
-                .await
-                .context("upstream returned invalid json")?;
-            Ok::<_, anyhow::Error>((status, body))
-        }
-        .await;
+        let received = match forward.send().await {
+            Ok(response) if streaming => {
+                ctx.store.record(Record {
+                    id: id.clone(),
+                    model: bid.model.clone(),
+                    vector: bid_request.vector,
+                    in_tokens: bid_request.in_tokens,
+                    out_tokens: None,
+                    cost_usd: bid.cost_usd,
+                    reported_conf: bid.reported_conf,
+                    outcome: None,
+                })?;
+                let mut headers = headers(&id, &bid.model, &table, 1)?;
+                if let Some(content_type) = response.headers().get("content-type") {
+                    headers.insert("content-type", content_type.clone());
+                }
+                return Ok((
+                    response.status(),
+                    headers,
+                    axum::body::Body::from_stream(response.bytes_stream()),
+                )
+                    .into_response());
+            }
+            Ok(response) => {
+                let status = response.status();
+                response
+                    .json::<ChatRequest>()
+                    .await
+                    .map(|body| (status, body))
+                    .context("upstream returned invalid json")
+            }
+            Err(error) => Err(error).context("upstream request failed"),
+        };
         let (status, body, outcome) = match received {
             Ok((status, body)) => {
                 let outcome = if status.is_server_error() || status.is_client_error() {
@@ -154,7 +178,7 @@ pub async fn run(request: &ChatRequest, threshold: f64, ctx: &Ctx) -> Result<Res
                 (
                     StatusCode::BAD_GATEWAY,
                     json!({"error":{"message":"upstream request failed","type":"upstream_error"}}),
-                    Some(false),
+                    if streaming { None } else { Some(false) },
                 )
             }
         };
