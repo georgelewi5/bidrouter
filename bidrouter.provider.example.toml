@@ -1,0 +1,23 @@
+# Template for a cooperating provider implementing SPEC.md.
+# Replace the example domains and model id before running.
+listen = "127.0.0.1:8080"
+upstream = "https://provider.example/v1"
+api_key_env = "PROVIDER_API_KEY"
+db = "bidrouter-provider.db"
+default_threshold = 0.8
+explore = false
+
+[[model]]
+id = "provider/model-x"
+bid_url = "https://provider.example/bid"
+upstream = "https://provider.example/v1"
+api_key_env = "PROVIDER_API_KEY"
+
+# Illustrative token rates for shadow fallback and direct requests.
+# Valid provider offers supply their own total price for the job.
+input_per_mtok = 1.00
+output_per_mtok = 3.00
+
+# Execution uses PROVIDER_API_KEY as a bearer token.
+# Bid requests currently carry no authentication header.
+# Declined or failed quotes fall back to a local shadow estimate.

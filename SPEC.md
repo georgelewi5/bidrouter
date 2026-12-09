@@ -1,5 +1,10 @@
 # Bid protocol v0
 
+**Status: draft proposal with a buyer-side reference implementation.** Native
+quoting and redemption have been tested with controlled HTTP providers. The
+published live inference run used router-generated shadow estimates; it did
+not use a provider implementing this protocol.
+
 ## Why
 
 Inference is usually priced per token. A buyer needs a job done at a stated
@@ -8,6 +13,24 @@ satisfying the prompt and can offer several execution options at different
 prices and confidence levels. Buyer ratings of completed answers then adjust
 the trust placed in future estimates. This protocol includes a price commitment;
 payment and enforcement are open.
+
+## Participants and endpoints
+
+- **Provider:** operates a quote endpoint at the configured `bid_url` and an
+  OpenAI-compatible inference endpoint at `{upstream}/chat/completions`.
+  Both must recognise the same quote tokens and execution options.
+- **Router:** queries configured providers, adjusts confidence from its own
+  feedback history, selects an offer and redeems it with the provider.
+- **Buyer:** supplies the prompt and acceptable confidence, then rates the
+  result through the router's `/v1/feedback` endpoint.
+
+`/bid` is a suggested provider path; `bid_url` can name any URL. It is not an
+endpoint hosted by the buyer's router. Provider discovery is manual through
+configuration. Implementing ordinary chat completions alone does not implement
+this protocol.
+
+Buyer ratings currently stay in the router's local store. There is no provider
+feedback webhook, shared reputation service or payment API in this draft.
 
 ## Bid request
 
@@ -27,8 +50,27 @@ abbreviated: bidrouter sends all 512 L2-normalised, signed hashed n-gram values,
 along with the original messages. Token counts are estimates. Each endpoint
 represents one configured model. A provider may decline with HTTP 204.
 
+`max_tokens` uses the chat request's `max_completion_tokens`, then `max_tokens`,
+then a default of 500. This default is a quote estimate; the router does not add
+an output limit to the execution body when the buyer omitted one. The provider
+must enforce the agreed output allowance when redeeming its token.
+
+The current router sends no authentication header to `bid_url`. The configured
+API key is used only for inference. Providers requiring authenticated quoting
+need an agreed protocol extension.
+
+The payload does not yet include the full chat request: fields such as tools,
+response format, temperature and stream settings are omitted. The provider must
+agree on supported request types and acceptance criteria with the buyer; the
+current protocol has no dedicated evaluation-rubric field. A general integration
+needs a complete request representation or binding before quotes can cover
+arbitrary execution settings.
+
 Bidrouter waits at most 300 ms, including reading the response body. A declined,
 unavailable, malformed or expired quote becomes a shadow bid for the same model.
+Models without `bid_url` always use shadow estimates. These estimates are made
+by the router and carry no provider price commitment. The implementation does
+not currently offer a mode requiring native quotes.
 
 ## Bid response
 
@@ -65,6 +107,10 @@ breaking price ties by confidence; if none qualifies, it selects the highest
 confidence. A lower buyer threshold can admit cheaper options. An empty array
 or any invalid, duplicated or expired offer rejects the whole response and
 uses that model's shadow bid.
+
+The threshold is a selection preference; the highest-confidence fallback can
+execute below it. Neither the provider's estimate nor the router's correction
+guarantees a satisfactory answer.
 
 The quote commits the provider to serve this request at `price_usd` if redeemed
 before `expires_at`. It must cover the supplied output limit. The token should
@@ -119,3 +165,11 @@ Collusion and provider identity changes can undermine reputation. The 300 ms
 budget favours nearby, responsive providers and has no latency pricing. Price
 verification, payment settlement, refunds, quote expiry during fallback, and
 disagreements about an evaluator's judgement remain open.
+
+## Next validation
+
+Agree on quoting authentication, supported execution settings and success
+criteria with a cooperating provider. Run real quote requests and redemption,
+collect buyer feedback, and compare reported confidence with observed acceptance
+and quoted prices with billed amounts. A controlled provider test establishes
+protocol plumbing; this validation is needed to assess the proposed mechanism.

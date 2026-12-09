@@ -1,3 +1,5 @@
+# Compatibility example: the router estimates bids for ordinary endpoints.
+# For provider-supplied quotes, see bidrouter.provider.example.toml and SPEC.md.
 listen = "127.0.0.1:8080"
 upstream = "https://openrouter.ai/api/v1"
 api_key_env = "OPENROUTER_API_KEY"
@@ -22,10 +24,3 @@ upstream = "http://localhost:11434/v1"
 api_key_env = ""
 input_per_mtok = 0.0
 output_per_mtok = 0.0
-
-# Uncomment once a provider implements Bid protocol v0.
-# [[model]]
-# id = "some-provider/model-x"
-# bid_url = "https://provider.example/bid"
-# input_per_mtok = 1.0
-# output_per_mtok = 3.0

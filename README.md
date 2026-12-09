@@ -1,16 +1,39 @@
 # bidrouter
 
-An OpenAI-compatible Rust proxy that routes chat requests through confidence–price reverse auctions.
+A proposal for provider bid endpoints, with a working OpenAI-compatible reference router in Rust.
 
-Providers estimate their chance of satisfying a prompt and quote a price, with
-several price/confidence options if they choose. The buyer sets an acceptable
-confidence, and the router selects the cheapest qualifying offer. Ratings of
-completed answers adjust how much the router trusts each provider's future claims.
+The proposed flow is that providers expose an endpoint which estimates success
+for a prompt and quotes a price, optionally returning several execution options.
+The buyer sets an acceptable confidence, and the router selects the cheapest
+offer that meets it after adjusting confidence using past feedback. Buyer ratings
+of completed answers inform future selections.
+
+## Status
+
+This repository contains a draft protocol and runnable code for the buyer's
+router. Using provider bids requires a cooperating provider to implement both
+the quote endpoint and redemption of its quote at the inference endpoint.
+
+| Part | Status |
+| --- | --- |
+| Provider quote request, single or multiple offers, winner selection and quote forwarding | Implemented; tested against controlled HTTP providers |
+| Buyer feedback and reputation correction | Implemented; tested to change future selections |
+| Ordinary hosted inference, OpenAI SDK compatibility and streaming | Tested live through OpenRouter |
+| Router-generated estimates when no provider quote is available | Implemented as the shadow compatibility path; used in the published live evaluation |
+| Live integration with a provider implementing this bid protocol | Not yet demonstrated |
+| Billing enforcement, settlement and reliable confidence calibration | Open design work |
+
+The live results establish that the proxy runs. They do not validate a market
+of providers quoting their own prices and confidence. See [Results](#results)
+for the measurements and [Bid protocol v0](SPEC.md) for the draft contract.
+
+## Intended provider flow
 
 ```mermaid
 flowchart LR
-    Request --> Providers["Providers quote price + confidence"]
-    Providers --> Scores["Adjust confidence using feedback"]
+    Request --> Providers["Query each provider's bid endpoint"]
+    Providers --> Offers["Provider returns price + confidence offers"]
+    Offers --> Scores["Adjust confidence using feedback"]
     Scores --> Auction["Cheapest qualifying offer"]
     Auction --> Upstream["Redeem selected quote"]
     Upstream --> Judge["Optional judge"]
@@ -23,7 +46,51 @@ flowchart LR
     Upstream -->|SSE bytes| Response
 ```
 
-## Quickstart
+### Connecting a cooperating provider
+
+Each configured model has a `bid_url` for quotes and an `upstream` for execution.
+The router queries bid endpoints concurrently, compares their offers and sends
+the winning token to that provider's `/chat/completions` endpoint. Providers
+control how they estimate confidence and which execution options they offer.
+
+[bidrouter.provider.example.toml](bidrouter.provider.example.toml) is a complete
+configuration template. Replace its placeholder addresses and model id with
+those supplied by a cooperating provider:
+
+```toml
+[[model]]
+id = "provider/model-x"
+bid_url = "https://provider.example/bid"
+upstream = "https://provider.example/v1"
+api_key_env = "PROVIDER_API_KEY"
+input_per_mtok = 1.00
+output_per_mtok = 3.00
+```
+
+The token rates above are illustrative and used only for shadow estimates and
+direct requests; a native offer supplies its own total price for the job.
+`PROVIDER_API_KEY` authenticates execution. Bid requests currently send no
+authentication header, so an authenticated quote API needs an agreed extension.
+The example domains are placeholders; copying this configuration alone does
+not connect a real bidder.
+
+A provider needs to implement:
+
+1. **Quote:** accept `POST {bid_url}` with the prompt and token estimates; return
+   one offer, an array of offers or HTTP 204 to decline.
+2. **Execute:** accept the normal chat request with `x-bid-quote`, recognise the
+   selected execution option and honour its quoted price and expiry.
+
+The router receives the buyer's rating through `/v1/feedback` and adjusts its
+local reputation for that model. It does not send ratings back to the provider
+or settle payments. See [SPEC.md](SPEC.md) for exact payloads and open questions.
+
+The next milestone is an integration with a cooperating provider: agree on the
+supported request fields and acceptance criteria, obtain real quotes, redeem
+them, then compare the provider's predictions and prices with rated outcomes
+and billed amounts.
+
+## Quickstart with ordinary inference endpoints
 
 Install stable Rust, then:
 
@@ -33,11 +100,11 @@ export OPENROUTER_API_KEY="your-key"
 cargo run
 ```
 
-This quickstart uses shadow estimates for ordinary hosted models. For provider
-quotes, configure a model's `bid_url` and its OpenAI-compatible `upstream`; the
-native provider entry shows the required fields. Remove the Ollama model entry
-if you do not run Ollama locally. Every model needs both token prices for its
-shadow fallback. Those fallback prices are configured manually.
+This quickstart uses shadow estimates generated by the router. It lets you
+exercise inference and feedback with ordinary hosted models while provider
+adoption remains open. Remove the Ollama model entry if you do not run Ollama
+locally. Every model needs both token prices for its shadow fallback. Those
+fallback prices are configured manually.
 
 The default config is `bidrouter.toml`; pass a different path as the binary's
 first argument. `cargo build --release` builds `target/release/bidrouter` and the
@@ -127,7 +194,9 @@ options when providers offer them. Each quote token identifies the execution
 option the provider must deliver.
 
 Here 50% means an estimated chance that the completed answer will be rated
-acceptable. The buyer's feedback supplies that judgement.
+acceptable. The buyer's feedback supplies that judgement. Describe acceptance
+criteria in the prompt: the current bid request has no separate field for an
+evaluation rubric.
 
 A model with `bid_url` receives the original messages, hashed vector and token
 estimates concurrently with the other bidders. Its 300 ms quote deadline
@@ -141,6 +210,9 @@ offers, the cheapest wins; equal prices prefer higher confidence. If none
 qualifies, the highest-confidence offer wins. The router retains the best-ranked
 offer per model for fallback, trying at most three different models. Other
 offers from the same model are not executed or rated.
+
+The threshold is a selection preference, not a guaranteed result: a request
+can proceed even when every offer is below it.
 
 ### Feedback and provider reputation
 
@@ -169,7 +241,10 @@ shared across all offers for a configured model id.
 ### Shadow bids for providers without a bid endpoint
 
 A shadow bidder estimates a price and confidence locally when no provider quote
-is available. This lets ordinary OpenAI-compatible endpoints participate.
+is available. This is a compatibility mechanism: these are the router's
+estimates and carry no provider price commitment. Models with a `bid_url`
+also use it when quoting fails or the provider declines, so the
+current implementation does not enforce a mode requiring provider quotes.
 
 The last user message and system messages, truncated together to 4,000 Unicode
 characters, become signed FNV-1a word unigram and bigram counts in 512 buckets,
@@ -236,6 +311,8 @@ it does not validate the supplied JSON Schema. Other requests remain unlabelled
 until thumbs feedback. Any judge returning `Some(false)` triggers fallback.
 
 ## Results
+
+### Live evaluation of the shadow compatibility path
 
 Measured on **9 December 2026** using real OpenRouter inference with shadow
 bids. OpenRouter's standard chat endpoints do not supply native `/bid` quotes.
@@ -325,6 +402,11 @@ that supply quotes and outcomes that can be rated.
 
 ## Limitations
 
+- The provider protocol is a draft. Bid requests currently include messages,
+  a hashed vector and token estimates, but omit other chat settings such as
+  tools and response format. Authenticated quoting, a complete request binding
+  and explicit success criteria need agreement before a provider can make
+  enforceable quotes for arbitrary chat requests.
 - The in-memory index scans and sorts labelled records. Roughly 100,000 records
   is a reasonable small-deployment ceiling, rather than a measured guarantee;
   vectors alone occupy about 200 MB. Replace `Store::neighbours` with an ANN
