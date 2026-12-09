@@ -17,6 +17,7 @@ use std::{
 mod auction;
 mod bidders;
 mod embed;
+mod judges;
 mod store;
 
 type ChatRequest = Value;
@@ -61,6 +62,7 @@ struct Ctx {
     client: reqwest::Client,
     store: Arc<store::Store>,
     bidders: Vec<Box<dyn bidders::Bidder>>,
+    judges: Vec<Box<dyn judges::Judge>>,
 }
 
 impl Ctx {
@@ -88,6 +90,7 @@ impl Ctx {
             client,
             store,
             bidders,
+            judges: vec![Box::new(judges::JsonValid)],
         }))
     }
 }

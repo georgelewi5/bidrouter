@@ -142,7 +142,10 @@ pub async fn run(request: &ChatRequest, threshold: f64, ctx: &Ctx) -> Result<Res
                 let outcome = if status.is_server_error() || status.is_client_error() {
                     Some(false)
                 } else {
-                    None
+                    ctx.judges
+                        .iter()
+                        .filter_map(|judge| judge.judge(request, &body))
+                        .reduce(|left, right| left && right)
                 };
                 (status, body, outcome)
             }
@@ -178,7 +181,7 @@ pub async fn run(request: &ChatRequest, threshold: f64, ctx: &Ctx) -> Result<Res
             reported_conf: bid.reported_conf,
             outcome,
         })?;
-        let retry = status.is_server_error();
+        let retry = status.is_server_error() || (status.is_success() && outcome == Some(false));
         last = Some(
             (
                 status,
