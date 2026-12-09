@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::{collections::HashSet, sync::Arc};
 
 mod embed;
+mod store;
 
 type ChatRequest = Value;
 
