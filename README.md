@@ -1,496 +1,142 @@
 # bidrouter
 
-A proposal for provider bid endpoints, with a working OpenAI-compatible reference router in Rust.
+A draft provider bid protocol and an OpenAI-compatible reference router in Rust.
 
-The proposed flow is that providers expose an endpoint which estimates success
-for a prompt and quotes a price, optionally returning several execution options.
-The buyer sets an acceptable confidence, and the router selects the cheapest
-offer that meets it after adjusting confidence using past feedback. Buyer ratings
-of completed answers inform future selections.
+The idea: providers quote a price and their predicted chance of satisfying a
+prompt. Buyers choose how much uncertainty they will accept. The router selects
+the cheapest qualifying offer, and buyer ratings adjust how much it trusts
+future predictions.
 
-## Status
+**Experimental.** Quote selection and feedback work against local test
+providers. Ordinary inference has been tested live through OpenRouter. A live
+integration with a provider implementing the bid protocol is the next step.
 
-This repository contains a draft protocol and runnable code for the buyer's
-router. Using provider bids requires a cooperating provider to implement both
-the quote endpoint and redemption of its quote at the inference endpoint.
+## How it would work
 
-| Part | Status |
-| --- | --- |
-| Provider quote request, single or multiple offers, winner selection and quote forwarding | Implemented; tested against controlled HTTP providers |
-| Buyer feedback and reputation correction | Implemented; tested to change future selections |
-| Ordinary hosted inference, OpenAI SDK compatibility and streaming | Tested live through OpenRouter |
-| Router-generated estimates when no provider quote is available | Tested live in the earlier smoke run; expanded threshold comparison uses replay |
-| Live integration with a provider implementing this bid protocol | Not yet demonstrated |
-| Billing enforcement, settlement and reliable confidence calibration | Open design work |
+A provider can return several options for the same prompt:
 
-The live results establish that the proxy runs. They do not validate a market
-of providers quoting their own prices and confidence. See [Results](#results)
-for the measurements and [Bid protocol v0](SPEC.md) for the draft contract.
-
-## Intended provider flow
-
-```mermaid
-flowchart LR
-    Request --> Providers["Query each provider's bid endpoint"]
-    Providers --> Offers["Provider returns price + confidence offers"]
-    Offers --> Scores["Adjust confidence using feedback"]
-    Scores --> Auction["Cheapest qualifying offer"]
-    Auction --> Upstream["Redeem selected quote"]
-    Upstream --> Judge["Optional judge"]
-    Judge --> Response
-    Response --> Feedback["Buyer rating"]
-    Feedback --> Store["Stored outcomes + reputation"]
-    Judge --> Store
-    Store --> Scores
-    Judge -->|failure, at most 3 models| Auction
-    Upstream -->|SSE bytes| Response
-```
-
-### Connecting a cooperating provider
-
-Each configured model has a `bid_url` for quotes and an `upstream` for execution.
-The router queries bid endpoints concurrently, compares their offers and sends
-the winning token to that provider's `/chat/completions` endpoint. Providers
-control how they estimate confidence and which execution options they offer.
-
-[bidrouter.provider.example.toml](bidrouter.provider.example.toml) is a complete
-configuration template. Replace its placeholder addresses and model id with
-those supplied by a cooperating provider:
-
-```toml
-[[model]]
-id = "provider/model-x"
-bid_url = "https://provider.example/bid"
-upstream = "https://provider.example/v1"
-api_key_env = "PROVIDER_API_KEY"
-input_per_mtok = 1.00
-output_per_mtok = 3.00
-```
-
-The token rates above are illustrative and used only for shadow estimates and
-direct requests; a native offer supplies its own total price for the job.
-`PROVIDER_API_KEY` authenticates execution. Bid requests currently send no
-authentication header, so an authenticated quote API needs an agreed extension.
-The example domains are placeholders; copying this configuration alone does
-not connect a real bidder.
-
-A provider needs to implement:
-
-1. **Quote:** accept `POST {bid_url}` with the prompt and token estimates; return
-   one offer, an array of offers or HTTP 204 to decline.
-2. **Execute:** accept the normal chat request with `x-bid-quote`, recognise the
-   selected execution option and honour its quoted price and expiry.
-
-The router receives the buyer's rating through `/v1/feedback` and adjusts its
-local reputation for that model. It does not send ratings back to the provider
-or settle payments. See [SPEC.md](SPEC.md) for exact payloads and open questions.
-
-The next milestone is an integration with a cooperating provider: agree on the
-supported request fields and acceptance criteria, obtain real quotes, redeem
-them, then compare the provider's predictions and prices with rated outcomes
-and billed amounts.
-
-## Quickstart with ordinary inference endpoints
-
-Install stable Rust, then:
-
-```sh
-cp bidrouter.example.toml bidrouter.toml
-export OPENROUTER_API_KEY="your-key"
-cargo run
-```
-
-This quickstart uses shadow estimates generated by the router. It lets you
-exercise inference and feedback with ordinary hosted models while provider
-adoption remains open. Remove the Ollama model entry if you do not run Ollama
-locally. Every model needs both token prices for its shadow fallback. Those
-fallback prices are configured manually.
-
-The default config is `bidrouter.toml`; pass a different path as the binary's
-first argument. `cargo build --release` builds `target/release/bidrouter` and the
-separate `target/release/eval` tool.
-
-For the Python examples and plotting:
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install openai matplotlib
-```
-
-```python
-from openai import OpenAI
-client = OpenAI(base_url="http://localhost:8080/v1", api_key="unused")
-response = client.chat.completions.with_raw_response.create(
-    model="bid:0.9", messages=[{"role": "user", "content": "What is 17 times 3?"}])
-print(response.parse().choices[0].message.content)
-print(response.headers["x-bid-id"])
-```
-
-Submit feedback using the printed id:
-
-```sh
-curl -i http://localhost:8080/v1/feedback \
-  -H 'content-type: application/json' \
-  -d '{"id":"replace-with-x-bid-id","ok":true}'
-```
-
-### HTTP behaviour
-
-`POST /v1/chat/completions` accepts the OpenAI chat body. Every field passes
-through unchanged except `model`. Use `bid` for the configured threshold,
-`bid:0.9` for an explicit threshold, or a configured model id for a direct,
-logged request. Explicit thresholds must satisfy `0 < t <= 1`; invalid values
-and unknown models return 400. `GET /v1/models` lists the configured models and
-the synthetic `bid` model, with extra pricing metadata for evaluation.
-
-Non-streaming replies preserve the upstream JSON body and status. Response
-headers are:
-
-| Header | Meaning |
-| --- | --- |
-| `x-bid-id` | Request UUID for feedback |
-| `x-bid-winner` | Last model tried, including when all attempts failed |
-| `x-bid-table` | All offers, cheapest first: `model=effective_confidence/cost;...`; a model may appear several times |
-| `x-bid-attempts` | Number of models tried |
-| `x-bid-cost-usd` | Total recorded cost across attempts, used by `eval` |
-
-Costs use returned token usage and configured rates, or the native quote. If
-usage is absent, the bid's estimate is used. Errors without usage have recorded
-cost zero; an upstream could still have charged for work that was not reported.
-For direct requests the table contains a single entry with confidence `1.00`,
-indicating the caller's explicit choice.
-
-On a 5xx, transport failure, invalid upstream JSON or failed JSON judgement,
-the router tries the next model's selected offer, up to three attempts. Other
-HTTP errors are returned directly when their bodies are valid JSON. After exhaustion, the last
-response is returned, including a 200 body if the last answer failed a judge.
-Transport and JSON decoding errors produce a 502 JSON error.
-
-`stream: true` forwards the first selected response's bytes and content type
-directly. Streams have no judging or fallback, including on a 5xx; their
-outcome remains unknown until feedback and their cost remains an estimate.
-`POST /v1/feedback` updates only the last attempt for the id, returns 204, and
-returns 404 for an unknown id. Repeating feedback overwrites its previous value.
-
-## How bidding works
-
-### Provider offers
-
-A provider receives the prompt and estimates how likely its answer is to
-satisfy the buyer. That confidence is its prediction for this job. It can
-return one quote or an array of alternatives, such as:
-
-| Offer | Provider confidence | Price for this job |
+| Execution option | Predicted chance of an acceptable answer | Price for the job |
 | --- | ---: | ---: |
 | Budget | 50% | $0.0001 |
 | Standard | 80% | $0.0003 |
 | Careful | 95% | $0.0008 |
 
-These are illustrative offers. For a new provider, `bid:0.5` selects Budget,
-`bid:0.8` selects Standard, and `bid:0.9` selects Careful, assuming no competing
-provider has a cheaper qualifying offer. A lower threshold permits cheaper
-options when providers offer them. Each quote token identifies the execution
-option the provider must deliver.
+These are illustrative offers. With no feedback history or competing offers,
+`bid:0.5` selects Budget, `bid:0.8` selects Standard and `bid:0.9` selects Careful.
+Each quote includes a token identifying the option the provider must deliver.
 
-Here 50% means an estimated chance that the completed answer will be rated
-acceptable. The buyer's feedback supplies that judgement. Describe acceptance
-criteria in the prompt: the current bid request has no separate field for an
-evaluation rubric.
-
-A model with `bid_url` receives the original messages, hashed vector and token
-estimates concurrently with the other bidders. Its 300 ms quote deadline
-includes the response body. A response can be a single quote or a non-empty
-array. Declines, timeouts and any invalid offer cause a shadow fallback for that
-model. A winning quote is forwarded as `x-bid-quote`.
-See [Bid protocol v0](SPEC.md) for the JSON format.
-
-All offers compete using their feedback-adjusted confidence. Among qualifying
-offers, the cheapest wins; equal prices prefer higher confidence. If none
-qualifies, the highest-confidence offer wins. The router retains the best-ranked
-offer per model for fallback, trying at most three different models. Other
-offers from the same model are not executed or rated.
-
-The threshold is a selection preference, not a guaranteed result: a request
-can proceed even when every offer is below it.
-
-### Feedback and provider reputation
-
-After receiving an answer, the buyer rates it through `/v1/feedback`:
-`ok: true` means satisfactory and `ok: false` means unsatisfactory. This binary
-rating updates the provider's reputation immediately. The selected offer's
-original confidence is stored alongside the outcome, so the router can compare
-what the provider predicted with what the buyer experienced.
-
-For provider attempts with known outcomes:
-
-```text
-ratio = (sum(outcome) + 1) / (sum(reported_confidence) + 1)
-effective_confidence = clamp(reported_confidence * ratio, 0, 1)
+```mermaid
+flowchart LR
+    Prompt --> Quotes[Provider price + confidence offers]
+    Quotes --> Selection[Adjust confidence and select an offer]
+    Selection --> Answer[Redeem quote and return answer]
+    Answer --> Rating[Buyer rating]
+    Rating --> History[Stored feedback]
+    History --> Selection
 ```
 
-The Brier score is `mean((reported_confidence - outcome)^2)`. As an arithmetic
-illustration, ten reports of 0.9 with four successes give a ratio of 0.5, an
-effective next confidence of 0.45, and a Brier score of 0.49. The startup log
-would include `model=provider/model calibration_ratio=0.5 brier=Some(0.49)`.
-An unlabelled model logs `brier=None`. Feedback overwrites also correct its
-reputation totals. With no rated outcomes, the correction ratio is 1, so the
-router initially uses the provider's estimate as given. Reputation is currently
-shared across all offers for a configured model id.
+Confidence is the provider's prediction that the buyer will find the answer
+acceptable. An unsatisfactory rating reduces trust in that provider's future
+claims. The current correction is shared across all offers for a model.
 
-### Shadow bids for providers without a bid endpoint
+If no offer reaches the threshold, the router uses the highest confidence
+available. The threshold is a selection preference; achieved accuracy depends
+on the providers and feedback.
 
-A shadow bidder estimates a price and confidence locally when no provider quote
-is available. This is a compatibility mechanism: these are the router's
-estimates and carry no provider price commitment. Models with a `bid_url`
-also use it when quoting fails or the provider declines, so the
-current implementation does not enforce a mode requiring provider quotes.
+The [protocol](SPEC.md) defines quote requests, offer arrays and redemption.
+The [design notes](docs/DESIGN.md) explain the choices and unresolved questions.
 
-The last user message and system messages, truncated together to 4,000 Unicode
-characters, become signed FNV-1a word unigram and bigram counts in 512 buckets,
-then are L2-normalised. Text content from multimodal messages is included;
-images are not embedded. Only the 2,048 little-endian vector bytes and attempt
-data reach SQLite. Raw prompts and response text are never stored there.
+## Try the reference router
 
-Each model takes its 20 nearest labelled neighbours, keeping similarities above
-0.1. With its configured Beta prior, default `[1, 1]`, it computes:
+Install stable Rust. To exercise provider offers and feedback using a local
+HTTP fixture, with no API key:
 
-```text
-alpha = prior_successes + sum(similarity * outcome)
-beta  = prior_failures  + sum(similarity * (1 - outcome))
+```sh
+git clone https://github.com/georgelewi5/bidrouter.git
+cd bidrouter
+cargo test --locked provider_offers_follow_threshold_feedback_and_model_fallback
 ```
 
-With `explore = true`, shadow confidence is one Thompson sample from
-`Beta(alpha, beta)`. Otherwise it is the posterior mean `alpha / (alpha + beta)`.
-The RNG seed is injectable for tests. This exploration setting applies only to
-shadow bids; provider estimates use the reputation correction above.
+### Use ordinary inference endpoints
 
-Input tokens are approximated as the character count of the serialised
-messages divided by four. Expected output is the median known output length
-among the model's last 200 successful attempts, rounded down for an even-sized
-median; it defaults to `max_completion_tokens`, `max_tokens`, or 500. These
-counts are multiplied by the configured prices per million tokens.
+The compatibility path generates **shadow estimates locally** for providers
+without a bid endpoint. These estimates carry no provider price commitment.
 
-## Extending
-
-Add a struct in `bidders.rs` implementing the existing boxed-future trait:
-
-```rust
-struct FixedBidder;
-impl Bidder for FixedBidder {
-    fn model(&self) -> &str { "local/model" }
-    fn bid<'a>(&'a self, _request: &'a BidRequest) -> BidFuture<'a> {
-        Box::pin(async { Ok(vec![Bid {
-            model: "local/model".into(), confidence: 0.85, cost_usd: 0.0002,
-            quote: None, reported_conf: None,
-        }]) })
-    }
-}
+```sh
+cp bidrouter.example.toml bidrouter.toml
+export OPENROUTER_API_KEY="your-key"
+cargo run --locked
 ```
 
-Register it in `Ctx::new` with `bidders.push(Box::new(FixedBidder))`, replacing
-the default bidder for that configured model id. Upstream settings and prices
-still come from the model's config. A bidder returns a vector so it can offer
-several price/confidence options.
+The example config uses two hosted models. Requests spend provider credit;
+check model availability and update the manually configured token prices before
+use. Credentials come from the named environment variable.
 
-Add a judge in `judges.rs`, then one entry in the `judges` vector in `main.rs`:
+In another terminal:
 
-```rust
-struct NonEmpty;
-impl Judge for NonEmpty {
-    fn judge(&self, _request: &ChatRequest, response: &Value) -> Option<bool> {
-        response["choices"][0]["message"]["content"].as_str()
-            .map(|content| !content.trim().is_empty())
-    }
-}
+```sh
+curl -i http://127.0.0.1:8080/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"bid:0.8","messages":[{"role":"user","content":"What is 17 times 3?"}]}'
 ```
 
-The built-in `JsonValid` activates for `json_object` and `json_schema` response
-formats and checks that each choice's text parses as JSON. It checks syntax;
-it does not validate the supplied JSON Schema. Other requests remain unlabelled
-until thumbs feedback. Any judge returning `Some(false)` triggers fallback.
+The response headers identify the winner and the request's `x-bid-id`. Use that
+id to rate the answer:
+
+```sh
+curl -i http://127.0.0.1:8080/v1/feedback \
+  -H 'content-type: application/json' \
+  -d '{"id":"replace-with-x-bid-id","ok":true}'
+```
+
+You can also select a configured model directly by its id or use an OpenAI SDK
+with `base_url="http://127.0.0.1:8080/v1"`. See the
+[router reference](docs/REFERENCE.md) for configuration, headers, streaming and
+Python examples. A cooperating provider can start with the
+[provider configuration template](bidrouter.provider.example.toml).
 
 ## Results
 
-### Expanded comparison: seven models, eight thresholds
+Seven models answered 200 GSM8K test questions each, after 40 training questions
+per model. The model baselines used live inference; auction rows replayed those
+measured outcomes through the Rust router with feedback after each answer.
 
-Measured on **9 December 2026** with **200 GSM8K test questions per strategy**,
-plus 40 separate training questions per model. This replaces the 30-question
-smoke test as the main comparison. The dataset and generation budget differ,
-so these percentages are not directly comparable with the earlier 100% scores.
+| Strategy | Final-number exact match | Average USD | Measurement |
+| --- | ---: | ---: | --- |
+| Always Gemini 2.5 Flash Lite | 31.0% | 0.0000090320 | Live |
+| Always Qwen3 30B A3B Instruct | 62.0% | 0.0000201080 | Live |
+| `bid:0.5` | 66.5% | 0.0000715597 | Replay |
+| `bid:0.6` | 86.0% | 0.0007654714 | Replay |
+| Always Claude Sonnet 4.6 | 97.5% | 0.0012436350 | Live |
+| `bid:0.7` through `bid:0.99` (six tested thresholds) | 97.5% | 0.0012436350 | Replay |
 
-**The model baselines below use live inference. The auction rows replay those
-measured model outcomes through the actual Rust router.** Replay uses the same
-answers for every threshold, makes no further paid inference calls and does
-not measure live auction latency. These are shadow estimates generated by the
-router; no provider supplied native price/confidence quotes.
+Costs use configured token rates; replay costs are projections. These are
+selected rows from the [full results](docs/RESULTS.md), which include all seven
+baselines, eight thresholds, confidence intervals, latency, reliability and
+reproduction links.
 
-#### Live model baselines
+**The upper six thresholds selected Sonnet for every question.** The current
+shadow estimator did not produce additional cost/accuracy choices there.
+This benchmark covers one maths dataset under a 256-token output limit and
+does not validate provider confidence claims or live quote prices.
 
-Costs below are estimates at the configured token rates. Provider-reported
-charges are listed separately below.
+## Boundaries
 
-| Strategy | Final-number exact match | 95% interval | Correct / n | Estimated total USD | Average USD | Median / p95 seconds |
-| --- | ---: | --- | ---: | ---: | ---: | ---: |
-| Always Gemini 2.5 Flash Lite | 31.0% | 25.0%–37.7% | 62 / 200 | 0.0018064 | 0.0000090320 | 0.52 / 0.82 |
-| Always GPT-4.1 nano | 23.0% | 17.7%–29.3% | 46 / 200 | 0.0019858 | 0.0000099290 | 1.00 / 1.55 |
-| Always GPT-4.1 mini | 46.0% | 39.2%–52.9% | 92 / 200 | 0.0068168 | 0.0000340840 | 1.06 / 1.57 |
-| Always Mistral Small 3.2 24B | 50.5% | 43.6%–57.4% | 101 / 200 | 0.0066349 | 0.0000331743 | 4.83 / 13.83 |
-| Always Qwen3 30B A3B Instruct | 62.0% | 55.1%–68.4% | 124 / 200 | 0.0040216 | 0.0000201080 | 0.66 / 3.19 |
-| Always DeepSeek V3 0324 | 66.0% | 59.2%–72.2% | 132 / 200 | 0.0130028 | 0.0000650138 | 2.42 / 23.23 |
-| Always Claude Sonnet 4.6 | 97.5% | 94.3%–98.9% | 195 / 200 | 0.2487270 | 0.0012436350 | 1.87 / 8.33 |
+- The provider protocol needs a cooperating provider. Authenticated quoting,
+  complete request binding, price enforcement and settlement remain open.
+- The proxy has no authentication and listens on localhost by default.
+- Streaming forwards bytes with no judging or fallback. Feedback supplies its
+  outcome; recorded stream costs remain estimates.
+- Bid endpoints receive prompt messages before selection. Hashed vectors are
+  lossy representations and provide no privacy guarantee.
 
-#### Auction thresholds: replay of measured outcomes
+See the [reference](docs/REFERENCE.md#limitations) for implementation limits and
+[design notes](docs/DESIGN.md#next-useful-experiment) for the next validation.
 
-Projected cost uses the selected models' measured token usage and configured
-rates. It was not charged again. Every threshold starts from an independent
-copy of the same training history and receives feedback after each answer.
+## Development and licence
 
-| Strategy | Final-number exact match | 95% interval | Correct / n | Projected total USD | Average USD | Cost below Sonnet baseline |
-| --- | ---: | --- | ---: | ---: | ---: | ---: |
-| `bid:0.5` | 66.5% | 59.7%–72.7% | 133 / 200 | 0.0143120 | 0.0000715597 | 94.2% |
-| `bid:0.6` | 86.0% | 80.5%–90.1% | 172 / 200 | 0.1530943 | 0.0007654714 | 38.4% |
-| `bid:0.7` | 97.5% | 94.3%–98.9% | 195 / 200 | 0.2487270 | 0.0012436350 | 0.0% |
-| `bid:0.8` | 97.5% | 94.3%–98.9% | 195 / 200 | 0.2487270 | 0.0012436350 | 0.0% |
-| `bid:0.85` | 97.5% | 94.3%–98.9% | 195 / 200 | 0.2487270 | 0.0012436350 | 0.0% |
-| `bid:0.9` | 97.5% | 94.3%–98.9% | 195 / 200 | 0.2487270 | 0.0012436350 | 0.0% |
-| `bid:0.95` | 97.5% | 94.3%–98.9% | 195 / 200 | 0.2487270 | 0.0012436350 | 0.0% |
-| `bid:0.99` | 97.5% | 94.3%–98.9% | 195 / 200 | 0.2487270 | 0.0012436350 | 0.0% |
+[Development guide](docs/DEVELOPMENT.md) · [Provider protocol](SPEC.md) ·
+[Full evaluation](docs/RESULTS.md)
 
-#### Which model the router selected
-
-Counts are the final model per question; each row totals 200. Model ids and
-prices are recorded in the [configuration](eval/expanded/benchmark.toml) and
-[catalogue snapshot](eval/expanded/models.json).
-
-| Strategy | Flash Lite | GPT nano | GPT mini | Mistral | Qwen | DeepSeek | Sonnet |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `bid:0.5` | 0 | 0 | 0 | 5 | 179 | 7 | 9 |
-| `bid:0.6` | 0 | 0 | 0 | 3 | 74 | 0 | 123 |
-| `bid:0.7` | 0 | 0 | 0 | 0 | 0 | 0 | 200 |
-| `bid:0.8` | 0 | 0 | 0 | 0 | 0 | 0 | 200 |
-| `bid:0.85` | 0 | 0 | 0 | 0 | 0 | 0 | 200 |
-| `bid:0.9` | 0 | 0 | 0 | 0 | 0 | 0 | 200 |
-| `bid:0.95` | 0 | 0 | 0 | 0 | 0 | 0 | 200 |
-| `bid:0.99` | 0 | 0 | 0 | 0 | 0 | 0 | 200 |
-
-#### Response and reliability checks
-
-Numeric-only compliance measures adherence to the requested answer format;
-correct numbers inside explanations can still pass final-number grading.
-Truncated responses, missing answers and HTTP failures count as incorrect.
-
-| Live model | Numeric-only responses | Truncated | HTTP / missing-answer errors | 429 retries |
-| --- | ---: | ---: | ---: | ---: |
-| Gemini 2.5 Flash Lite | 198 / 200 | 1 | 0 | 0 |
-| GPT-4.1 nano | 177 / 200 | 1 | 0 | 0 |
-| GPT-4.1 mini | 200 / 200 | 0 | 0 | 0 |
-| Mistral Small 3.2 24B | 59 / 200 | 43 | 0 | 4 |
-| Qwen3 30B A3B Instruct | 99 / 200 | 4 | 0 | 0 |
-| DeepSeek V3 0324 | 161 / 200 | 18 | 0 | 19 |
-| Claude Sonnet 4.6 | 7 / 200 | 2 | 0 | 54 |
-
-![Accuracy intervals, measured or projected costs, and live baseline latency](eval/expanded/chart.png)
-
-#### What this shows
-
-The highest observed live baseline accuracy was **97.5%** for
-Claude Sonnet 4.6. The cheapest live baseline was
-Gemini 2.5 Flash Lite at **$0.0000090320 per question**.
-These rankings apply to this sample and generation budget. Some models wrote
-worked explanations despite the answer-only instruction, so cost and accuracy
-reflect different output lengths as well as different token prices.
-
-In this replay, `bid:0.5` scored 66.5% and `bid:0.6` scored 86.0%. Thresholds
-from `bid:0.7` through `bid:0.99` selected Sonnet for every question, producing
-identical accuracy and cost. The higher threshold settings did not create
-additional operating points on this dataset.
-
-A routing threshold is not a promise of achieved accuracy. If no bid meets it,
-the router uses the highest confidence. Shadow confidence comes from a small
-labelled history and a neighbour estimator; the measured accuracy can be much
-lower than the requested threshold. The per-strategy intervals are not a paired
-significance test. Replay also holds each model's answer fixed, so it cannot
-establish how new model responses or live auction latency would behave.
-
-#### Data, costs and reproduction
-
-The completed experiment used **1,400 live test answers**, **280 live training
-answers** and **1,600 local routing replays**. At configured rates, live test
-cost was **$0.2829952** and training cost was **$0.0600005**.
-
-The provider billed **$0.377435865** for the completed experiment, compared with
-the configured-rate estimate of **$0.3429957**: a **$0.034440165** difference.
-The tables use configured rates consistently; they are not itemised invoices.
-Provider usage agrees with the runner's conservative spending tally to rounding,
-but the billing difference has not been attributed to individual models.
-
-The whole expansion, including the discarded strict-grading attempt and
-diagnostic checks, used **$0.429540250** of credit. The benchmark key's $1
-lifetime cap remained in place.
-
-See the [methodology and reproduction commands](eval/expanded/README.md),
-[CSV](eval/expanded/results.csv), [run details](eval/expanded/run.json),
-[question-level measurements](eval/expanded/trials.jsonl),
-[training measurements](eval/expanded/warmup.jsonl) and
-[dataset provenance and licence](eval/expanded/dataset.json).
-
-The [earlier live smoke test](eval/SMOKE.md) remains available with its original
-five strategies, 30 easy questions each, SDK checks and streaming checks.
-
-## Limitations
-
-- The provider protocol is a draft. Bid requests currently include messages,
-  a hashed vector and token estimates, but omit other chat settings such as
-  tools and response format. Authenticated quoting, a complete request binding
-  and explicit success criteria need agreement before a provider can make
-  enforceable quotes for arbitrary chat requests.
-- The in-memory index scans and sorts labelled records. Roughly 100,000 records
-  is a reasonable small-deployment ceiling, rather than a measured guarantee;
-  vectors alone occupy about 200 MB. Replace `Store::neighbours` with an ANN
-  index keyed by model and update it on feedback to grow beyond this.
-- The token estimate ignores tokeniser differences, image costs, cache rates
-  and reasoning-token pricing. Recorded costs are estimates, not invoices.
-- Streams have no fallback or judging, and the upstream timeout is 60 seconds
-  for the whole response, including a stream.
-- Providers start with their own confidence claims; feedback supplies the
-  evidence used to adjust them. The correction is an aggregate per model,
-  without separate calibration by prompt type or offer level. Shadow bidders
-  start from configured priors. Neither path guarantees achieved accuracy.
-- SQLite and index work run synchronously under short locks. This reference
-  favours clarity over high request throughput.
-- Native bidders see the messages before they win. Hashing is lossy and is not
-  a privacy guarantee. Reputation is per model id, and settlement is open.
-- The proxy has no authentication. The default listener is local.
-
-## Development
-
-```sh
-cargo fmt --check
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo build --release
-```
-
-The integration tests bind ephemeral localhost ports. Tests cover selection,
-vectors, seeded sampling, feedback learning, SQLite restart and median output,
-JSON judging, fallback, response headers, field preservation, SSE, provider
-offer arrays, threshold-dependent prices and feedback changing future winners.
-Formatting uses 120 columns with ordinary small Rust literals kept together.
-
-## Related work
-
-- [RouteLLM (LMSYS)](https://github.com/lm-sys/RouteLLM) learns preference-based
-  routers; bidrouter compares providers' per-job price/confidence quotes and
-  adjusts trust using buyer feedback.
-- [Liquid Inference (Architect)](https://liquidinference.ai/) runs provider price
-  competition for inference; bidrouter adds an explicit success-confidence
-  threshold across configured models and provider-independent shadow bids.
-- [Error-Aware Reverse Auction Mechanism for Large Language Model Routing
-  (2026)](https://arxiv.org/abs/2608.12719) analyses prediction and evaluation
-  errors and incentive properties; bidrouter uses a smaller empirical selection
-  and calibration rule.
-- [Truthful Reverse Auctions for Adaptive Selection via Contextual Multi-Armed
-  Bandits (AAMAS 2026)](https://arxiv.org/abs/2602.14476) develops truthful mechanisms
-  with contextual online learning; bidrouter provides a runnable HTTP reference
-  with a simple reputation correction and open settlement questions.
+[MIT licensed](LICENSE). The bundled GSM8K questions retain their
+[original licence](eval/expanded/GSM8K-LICENSE).

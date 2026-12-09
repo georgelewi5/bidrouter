@@ -3,6 +3,10 @@ name = "bidrouter"
 version = "0.1.0"
 edition = "2021"
 default-run = "bidrouter"
+description = "A provider bid protocol experiment with an OpenAI-compatible reference router"
+license = "MIT"
+repository = "https://github.com/georgelewi5/bidrouter"
+readme = "README.md"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }

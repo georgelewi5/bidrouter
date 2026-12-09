@@ -6,7 +6,7 @@ compatibility path. None of these models supplied native price/confidence quotes
 
 See the [aggregate CSV](results.csv), [run record](run.json),
 [test measurements](trials.jsonl), [training measurements](warmup.jsonl) and
-[chart](chart.png). The repository [README](../../README.md#results) interprets
+[chart](chart.png). The [results report](../../docs/RESULTS.md) interprets
 the results and distinguishes configured-rate estimates from billed usage.
 
 ## Questions and grading

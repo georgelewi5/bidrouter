@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Format, lint, test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up stable Rust
+        run: |
+          rustup update stable --no-self-update --profile minimal
+          rustup component add rustfmt clippy --toolchain stable
+
+      - name: Check formatting
+        run: cargo +stable fmt --all -- --check
+
+      - name: Lint
+        run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo +stable test --locked --all-targets
+
+      - name: Build release binaries
+        run: cargo +stable build --locked --release
+
+      - name: Check evaluation scripts
+        run: python3 -m py_compile eval/benchmark.py eval/plot.py

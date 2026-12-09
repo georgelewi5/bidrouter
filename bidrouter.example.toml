@@ -17,10 +17,3 @@ id = "anthropic/claude-sonnet-4.6"
 input_per_mtok = 3.00
 output_per_mtok = 15.00
 prior = [8, 2]
-
-[[model]]
-id = "llama3.1:8b"
-upstream = "http://localhost:11434/v1"
-api_key_env = ""
-input_per_mtok = 0.0
-output_per_mtok = 0.0
