@@ -3,6 +3,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashSet, sync::Arc};
 
+mod embed;
+
 type ChatRequest = Value;
 
 #[derive(Clone, Deserialize)]
