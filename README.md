@@ -237,39 +237,63 @@ until thumbs feedback. Any judge returning `Some(false)` triggers fallback.
 
 ## Results
 
-Provider benchmarks have not been run. The table and chart below are pending
-real measurements.
+Measured on **9 December 2026** using real OpenRouter inference with shadow
+bids. OpenRouter's standard chat endpoints do not supply native `/bid` quotes.
+Provider offer arrays, threshold-dependent prices and feedback changing future
+winners were verified separately in local HTTP integration tests with controlled
+quotes.
 
-| Strategy | Accuracy | Total USD | Average USD | n |
-| --- | --- | --- | --- | --- |
-| Always strongest | pending | pending | pending | — |
-| Always cheapest | pending | pending | pending | — |
-| `bid:0.7` | pending | pending | pending | — |
-| `bid:0.8` | pending | pending | pending | — |
-| `bid:0.9` | pending | pending | pending | — |
+| Strategy | Exact-match accuracy | Total USD | Average USD | n | Flash Lite / Sonnet answers |
+| --- | --- | --- | --- | --- | --- |
+| Always Claude Sonnet 4.6 | 100% | 0.0043170 | 0.0001439000 | 30 | 0 / 30 |
+| Always Gemini 2.5 Flash Lite | 100% | 0.0000747 | 0.0000024900 | 30 | 30 / 0 |
+| `bid:0.7` | 100% | 0.0009182 | 0.0000306067 | 30 | 24 / 6 |
+| `bid:0.8` | 100% | 0.0002671 | 0.0000089033 | 30 | 29 / 1 |
+| `bid:0.9` | 100% | 0.0003566 | 0.0000118867 | 30 | 28 / 2 |
 
-**Chart:** pending. `eval/plot.py` creates `eval/chart.png` from a real run.
+![Exact-match accuracy against average recorded cost for five strategies](eval/chart.png)
 
-With the router running:
+The 150 completed answers cost **$0.0059336** at the configured token rates.
+All live testing, including four Python OpenAI SDK checks and an interrupted
+earlier run, cost **$0.0088483**, matching provider-reported key usage. The SDK
+checks passed for direct requests, auction routing, streaming and feedback.
+
+All strategies answered the same 30 easy questions correctly. Direct Flash Lite
+was cheapest on this dataset. This checks live operation; it does not establish
+general answer quality, confidence calibration or a routing advantage.
+
+The run started with a fresh database, no warmup and random exploration enabled.
+Strategies shared state in the listed order, so repeated prompts could benefit
+from earlier feedback. Seven rate-limited Sonnet requests were retried; they
+were recorded as failures and affected later shadow confidence. There was no
+independent holdout.
+
+See the [CSV](eval/results.csv), [run details](eval/run.json) and
+[configuration](eval/benchmark.toml). To repeat, export `OPENROUTER_API_KEY` and
+choose an unused database path in the configuration so the run starts fresh.
+Start the router:
 
 ```sh
-cargo run --bin eval
+cargo run --release --bin bidrouter -- eval/benchmark.toml
+```
+
+In another terminal, run all five strategies and generate the chart:
+
+```sh
+cargo run --release --bin eval -- --url http://127.0.0.1:18080 \
+  --strongest anthropic/claude-sonnet-4.6 --cheapest google/gemini-2.5-flash-lite \
+  --warmup 0 --data eval/sample.jsonl
 python eval/plot.py
 ```
 
-The tool runs all five strategies over `eval/sample.jsonl`, writes
-`eval/results.csv`, and prints an aligned table. Override the baseline models
-explicitly when comparing quality:
-
-```sh
-cargo run --bin eval -- --url http://127.0.0.1:8080 \
-  --strongest anthropic/claude-sonnet-4.6 --cheapest google/gemini-2.5-flash-lite \
-  --warmup 5 --data eval/sample.jsonl
-```
+The tool writes `eval/results.csv` and prints an aligned table. These commands
+replace the local CSV and chart. Random exploration and shared feedback mean
+model selections and costs can differ between runs.
 
 By default, strongest and cheapest are proxies chosen by the largest and
 smallest sum of configured input and output rates; price is not a quality
-measurement. The first N warmup rows send feedback but are excluded from each
+measurement. Here, Sonnet is the selected premium baseline, not a demonstrated
+quality ranking. The first N warmup rows send feedback but are excluded from each
 strategy's results. Every measured `bid:*` row also sends grader feedback.
 All strategies use the same router and accumulate learning in the listed order.
 Use fresh databases and separate runs for isolated comparisons.
@@ -295,11 +319,9 @@ with open("gsm8k.jsonl") as source, open("eval/gsm8k.jsonl", "w") as target:
 ```
 
 Record the config, dataset, database starting state, model versions and run
-order alongside any published results. The current checks use a fake upstream
-to verify the Python client, feedback, CSV and plot pipeline; those outputs are
-not provider benchmarks. Hosted models without a `/bid` endpoint exercise the
-shadow path. Testing provider estimates requires providers that supply quotes
-and outcomes that can be rated.
+order alongside any published results. Hosted models without a `/bid` endpoint
+exercise the shadow path. Live testing of provider estimates requires providers
+that supply quotes and outcomes that can be rated.
 
 ## Limitations
 

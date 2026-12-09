@@ -1,0 +1,283 @@
+{
+  "run_started_at_utc": "2026-12-09T15:47:36.728227+00:00",
+  "run_finished_at_utc": "2026-12-09T15:49:31.115729+00:00",
+  "runtime_source_commit": "c9052d3374b6588e84069939c7cd4405b59b8472",
+  "router_binary_sha256": "407e03859498db4634be35aefd4e602d1e077d1840bcf63c510546834b5b893e",
+  "path_exercised": "shadow bids to real OpenRouter models",
+  "native_provider_quotes_used": false,
+  "dataset": {
+    "path": "eval/sample.jsonl",
+    "sha256": "b45f82ae1cfb313702c83990acee1bed975b2029c0ffffb4630260dadcc0d4f1",
+    "rows_per_strategy": 30,
+    "warmup": 0
+  },
+  "config": "eval/benchmark.toml",
+  "initial_database": "fresh and empty",
+  "explore": true,
+  "sampling_seed": "random, not fixed",
+  "state": "shared across all strategies in listed order; repeated prompts can benefit from earlier feedback",
+  "model_catalogue_retrieved_at_utc": "2026-12-09T15:43:13.982618+00:00",
+  "models": [
+    {
+      "id": "google/gemini-2.5-flash-lite",
+      "canonical_slug": "google/gemini-2.5-flash-lite",
+      "input_per_mtok": 0.1,
+      "output_per_mtok": 0.4,
+      "prior": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "anthropic/claude-sonnet-4.6",
+      "canonical_slug": "anthropic/claude-4.6-sonnet-20260217",
+      "input_per_mtok": 3.0,
+      "output_per_mtok": 15.0,
+      "prior": [
+        8,
+        2
+      ]
+    }
+  ],
+  "results": [
+    {
+      "strategy": "always:anthropic/claude-sonnet-4.6",
+      "accuracy": 1.0,
+      "total_cost_usd": 0.004317,
+      "avg_cost_usd": 0.0001439,
+      "n": 30,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 30
+      }
+    },
+    {
+      "strategy": "always:google/gemini-2.5-flash-lite",
+      "accuracy": 1.0,
+      "total_cost_usd": 7.47e-05,
+      "avg_cost_usd": 2.49e-06,
+      "n": 30,
+      "winners": {
+        "google/gemini-2.5-flash-lite": 30
+      }
+    },
+    {
+      "strategy": "bid:0.7",
+      "accuracy": 1.0,
+      "total_cost_usd": 0.0009182,
+      "avg_cost_usd": 3.06067e-05,
+      "n": 30,
+      "winners": {
+        "anthropic/claude-sonnet-4.6": 6,
+        "google/gemini-2.5-flash-lite": 24
+      }
+    },
+    {
+      "strategy": "bid:0.8",
+      "accuracy": 1.0,
+      "total_cost_usd": 0.0002671,
+      "avg_cost_usd": 8.9033e-06,
+      "n": 30,
+      "winners": {
+        "google/gemini-2.5-flash-lite": 29,
+        "anthropic/claude-sonnet-4.6": 1
+      }
+    },
+    {
+      "strategy": "bid:0.9",
+      "accuracy": 1.0,
+      "total_cost_usd": 0.0003566,
+      "avg_cost_usd": 1.18867e-05,
+      "n": 30,
+      "winners": {
+        "google/gemini-2.5-flash-lite": 28,
+        "anthropic/claude-sonnet-4.6": 2
+      }
+    }
+  ],
+  "completed_evaluation_requests": 150,
+  "evaluation_upstream_attempts": 157,
+  "rate_limit_retries": 7,
+  "retry_cost_recorded_usd": 0.0,
+  "retry_learning_effect": "the seven rate-limited Sonnet attempts are stored as failures and affect subsequent shadow confidence",
+  "recorded_evaluation_cost_usd": 0.0059336,
+  "cost_method": "returned prompt/completion tokens multiplied by configured rates; estimated, excluding cache and special pricing",
+  "sdk_checks": [
+    {
+      "requested_model": "google/gemini-2.5-flash-lite",
+      "returned_model": "google/gemini-2.5-flash-lite",
+      "winner": "google/gemini-2.5-flash-lite",
+      "attempts": 1,
+      "recorded_cost_usd": 2.4e-06,
+      "usage": {
+        "completion_tokens": 2,
+        "prompt_tokens": 16,
+        "total_tokens": 18,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": null,
+          "text_tokens": null,
+          "image_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": 0,
+          "cached_tokens": 0,
+          "image_tokens": null,
+          "text_tokens": null,
+          "video_tokens": 0
+        },
+        "cost": 2.4e-06,
+        "cost_details": {
+          "upstream_inference_completions_cost": 8e-07,
+          "upstream_inference_cost": 2.4e-06,
+          "upstream_inference_prompt_cost": 1.6e-06
+        },
+        "is_byok": false
+      },
+      "feedback_status": 204,
+      "latency_ms": 687,
+      "answer_correct": true
+    },
+    {
+      "requested_model": "anthropic/claude-sonnet-4.6",
+      "returned_model": "anthropic/claude-sonnet-4.6",
+      "winner": "anthropic/claude-sonnet-4.6",
+      "attempts": 1,
+      "recorded_cost_usd": 0.000141,
+      "usage": {
+        "completion_tokens": 5,
+        "prompt_tokens": 22,
+        "total_tokens": 27,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": null,
+          "text_tokens": null,
+          "image_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": 0,
+          "cached_tokens": 0,
+          "image_tokens": null,
+          "text_tokens": null,
+          "video_tokens": 0
+        },
+        "cost": 0.000141,
+        "cost_details": {
+          "upstream_inference_completions_cost": 7.5e-05,
+          "upstream_inference_cost": 0.000141,
+          "upstream_inference_prompt_cost": 6.6e-05
+        },
+        "is_byok": false
+      },
+      "feedback_status": 204,
+      "latency_ms": 1036,
+      "answer_correct": true
+    },
+    {
+      "requested_model": "bid:0.8",
+      "returned_model": "anthropic/claude-sonnet-4.6",
+      "winner": "anthropic/claude-sonnet-4.6",
+      "attempts": 1,
+      "recorded_cost_usd": 0.000141,
+      "usage": {
+        "completion_tokens": 5,
+        "prompt_tokens": 22,
+        "total_tokens": 27,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": null,
+          "text_tokens": null,
+          "image_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": 0,
+          "cached_tokens": 0,
+          "image_tokens": null,
+          "text_tokens": null,
+          "video_tokens": 0
+        },
+        "cost": 0.000141,
+        "cost_details": {
+          "upstream_inference_completions_cost": 7.5e-05,
+          "upstream_inference_cost": 0.000141,
+          "upstream_inference_prompt_cost": 6.6e-05
+        },
+        "is_byok": false
+      },
+      "feedback_status": 204,
+      "latency_ms": 1012,
+      "answer_correct": true
+    },
+    {
+      "requested_model": "google/gemini-2.5-flash-lite",
+      "streaming": true,
+      "answer_correct": true,
+      "feedback_status": 204,
+      "usage": [
+        {
+          "completion_tokens": 2,
+          "prompt_tokens": 15,
+          "total_tokens": 17,
+          "completion_tokens_details": {
+            "accepted_prediction_tokens": null,
+            "audio_tokens": 0,
+            "reasoning_tokens": 0,
+            "rejected_prediction_tokens": null,
+            "text_tokens": null,
+            "image_tokens": 0
+          },
+          "prompt_tokens_details": {
+            "audio_tokens": 0,
+            "cache_write_tokens": 0,
+            "cached_tokens": 0,
+            "image_tokens": null,
+            "text_tokens": null,
+            "video_tokens": 0
+          },
+          "cost": 2.3e-06,
+          "is_byok": false,
+          "cost_details": {
+            "upstream_inference_cost": 2.3e-06,
+            "upstream_inference_prompt_cost": 1.5e-06,
+            "upstream_inference_completions_cost": 8e-07
+          }
+        }
+      ]
+    }
+  ],
+  "additional_checks": {
+    "native_offer_arrays_and_feedback": "passed local HTTP integration test with controlled quotes",
+    "rate_limit_retry": {
+      "passed": true,
+      "scenario": "one HTTP 429 then success; all five strategies complete",
+      "chat_requests": 6,
+      "feedback_requests": 3,
+      "elapsed_seconds": 2.23
+    }
+  },
+  "all_live_tests": {
+    "sdk_requests": 4,
+    "sdk_cost_usd": 0.0002867,
+    "interrupted_run_attempts": 19,
+    "interrupted_run_recorded_cost_usd": 0.002628,
+    "total_upstream_attempts": 180,
+    "total_recorded_cost_usd": 0.0088483,
+    "provider_reported_key_usage_usd": 0.0088483,
+    "provider_usage_checked_at_utc": "2026-12-09T15:51:09.480734+00:00",
+    "difference_from_recorded_usd": 0.0
+  },
+  "limitations": [
+    "30 easy examples cannot establish general answer quality or confidence calibration",
+    "OpenRouter endpoints do not implement Bid protocol v0; this run measures shadow routing",
+    "sequential strategies share feedback, have no independent holdout and use random exploration",
+    "the premium baseline is the CLI strongest option, not an established quality ranking"
+  ]
+}
