@@ -1,4 +1,4 @@
-"""Compare direct models and shadow thresholds from the same training history."""
+"""Measure live models, then replay their outcomes through shadow thresholds."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -6,6 +6,7 @@ import csv
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 from pathlib import Path
@@ -30,10 +31,11 @@ def now():
 
 def grade(answer, expected):
     cleaned = answer.strip().replace(",", "")
-    if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", cleaned):
+    numbers = re.findall(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", cleaned)
+    if not numbers:
         return False
     try:
-        return Decimal(cleaned) == Decimal(expected)
+        return Decimal(numbers[-1]) == Decimal(expected)
     except InvalidOperation:
         return False
 
@@ -58,14 +60,17 @@ def summary(strategy, trials):
         winner = row["winner"] or "no winner"
         winners[winner] = winners.get(winner, 0) + 1
     total = sum(row["cost_usd"] for row in trials)
+    latencies = [row["latency_s"] for row in trials if row["latency_s"] is not None]
     return {
-        "strategy": strategy, "accuracy": accuracy, "correct": correct, "n": n,
+        "strategy": strategy, "measurement": trials[0]["measurement"],
+        "accuracy": accuracy, "correct": correct, "n": n,
         "ci95_low": centre - radius, "ci95_high": centre + radius,
         "total_cost_usd": total, "avg_cost_usd": total / n,
-        "median_latency_s": percentile([row["latency_s"] for row in trials], 0.5),
-        "p95_latency_s": percentile([row["latency_s"] for row in trials], 0.95),
+        "median_latency_s": percentile(latencies, 0.5) if latencies else None,
+        "p95_latency_s": percentile(latencies, 0.95) if latencies else None,
         "errors": sum(row["error"] is not None for row in trials),
         "truncated": sum(row["finish_reason"] == "length" for row in trials),
+        "numeric_only": sum(row["numeric_only"] for row in trials),
         "retries": sum(row["retries"] for row in trials),
         "fallbacks": sum(row["fallback"] for row in trials), "winners": winners,
     }
@@ -104,6 +109,43 @@ def http_json(url, body=None):
         except (ValueError, UnicodeDecodeError):
             payload = {}
         return response.status, response.headers, payload
+
+
+@contextmanager
+def replay_server(records, test):
+    indices = {row["prompt"] + INSTRUCTION: index for index, row in enumerate(test)}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            index = indices[request["messages"][0]["content"]]
+            trial = records[(request["model"], index)]
+            status = trial["http_statuses"][-1]
+            body = {"error": {"message": "replayed model failure"}}
+            if status == 200:
+                answer = test[index]["answer"] if trial["correct"] else "incorrect"
+                body = {"choices": [{"message": {"content": answer if trial["error"] is None else None},
+                                     "finish_reason": trial["finish_reason"]}]}
+            if trial["completion_tokens"] is not None:
+                body["usage"] = {"prompt_tokens": trial["prompt_tokens"],
+                                 "completion_tokens": trial["completion_tokens"]}
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 @contextmanager
@@ -155,16 +197,17 @@ def main():
     parser.add_argument("--thresholds", default=THRESHOLDS)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-spend-usd", type=float, default=0.85)
+    parser.add_argument("--max-tokens", type=int, default=256)
     args = parser.parse_args()
     thresholds = [float(value) for value in args.thresholds.split(",")]
     if not thresholds or any(not 0 < value <= 1 for value in thresholds) or len(set(thresholds)) != len(thresholds):
         parser.error("thresholds must be unique values greater than 0 and at most 1")
-    if args.workers < 1 or not 0 < args.max_spend_usd < float("inf"):
-        parser.error("workers and spending limit must be positive")
+    if args.workers < 1 or args.max_tokens < 1 or not 0 < args.max_spend_usd < float("inf"):
+        parser.error("workers, token limit and spending limit must be positive")
     config_text = args.config.read_text()
     config = tomllib.loads(config_text)
-    if config["explore"] or any(model.get("bid_url") for model in config["model"]):
-        parser.error("this comparison requires shadow bids with explore = false")
+    if config["explore"] or any(model.get("bid_url") or model.get("upstream") for model in config["model"]):
+        parser.error("this comparison requires shadow bids, one shared upstream and explore = false")
     models = [model["id"] for model in config["model"]]
     train = [json.loads(line) for line in args.train_data.read_text().splitlines() if line.strip()]
     test = [json.loads(line) for line in args.test_data.read_text().splitlines() if line.strip()]
@@ -190,18 +233,20 @@ def main():
         "datasets": {name: {"rows": len(rows), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
                      for name, rows, path in [("train", train, args.train_data), ("test", test, args.test_data)]},
         "models": config["model"], "strategies": strategies, "workers": args.workers,
-        "max_spend_usd": args.max_spend_usd, "max_tokens": 128, "temperature": 0,
+        "max_spend_usd": args.max_spend_usd, "max_tokens": args.max_tokens, "temperature": 0,
         "instruction": INSTRUCTION.strip(), "native_provider_quotes_used": False,
         "state": "each strategy starts from an independent copy of the same labelled training database",
         "test_feedback": "after every auction answer; no feedback for direct baseline answers",
-        "explore": False, "grading": "entire trimmed response must be a number equal to the reference; commas ignored",
+        "explore": False, "grading": "last numeric value equals the reference; commas ignored; truncated responses fail",
+        "measurement": "direct baselines use live inference; auction thresholds replay their measured outcomes and token usage",
+        "replay": "cached correctness and usage, without response text; no extra paid inference or live routing latency",
         "cost_method": "sum of router cost headers across attempts and retries at configured token rates",
         "latency_method": "wall time including HTTP retries, backoff and feedback; excludes router startup",
         "confidence_interval": "95% Wilson interval per strategy; not a paired significance test",
     }
     (args.output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
-    def evaluate(url, strategy, rows, phase, feedback):
+    def evaluate(url, strategy, rows, phase, feedback, replay=None):
         trials = []
         model = strategy.removeprefix("always:")
         for index, row in enumerate(rows):
@@ -209,17 +254,18 @@ def main():
             cost, retries, attempts = 0.0, 0, 0
             fallback = False
             statuses = []
-            request = {"model": model, "max_tokens": 128, "temperature": 0,
+            request = {"model": model, "max_tokens": args.max_tokens, "temperature": 0,
                        "messages": [{"role": "user", "content": row["prompt"] + INSTRUCTION}]}
             bounds = sorted(
                 [(len(json.dumps(request).encode()) + 256) * item["input_per_mtok"] / 1e6
-                 + 128 * item["output_per_mtok"] / 1e6
+                 + args.max_tokens * item["output_per_mtok"] / 1e6
                  for item in config["model"] if model.startswith("bid:") or item["id"] == model],
                 reverse=True,
             )
             reserve = sum(bounds[:3] if model.startswith("bid:") else bounds[:1])
             while True:
-                budget.reserve(reserve)
+                if replay is None:
+                    budget.reserve(reserve)
                 request_cost, provider_cost = 0.0, 0.0
                 try:
                     status, headers, body = http_json(url + "/v1/chat/completions", request)
@@ -231,8 +277,9 @@ def main():
                     fallback = fallback or request_attempts > 1
                     statuses.append(status)
                 finally:
-                    budget.settle(reserve, max(request_cost, provider_cost))
-                if status != 429 or retries == 5:
+                    if replay is None:
+                        budget.settle(reserve, max(request_cost, provider_cost))
+                if status != 429 or retries == 5 or replay is not None:
                     break
                 time.sleep(2 ** (retries + 1))
                 retries += 1
@@ -243,17 +290,27 @@ def main():
                 error = f"http_{status}"
             elif not isinstance(content, str) or not content.strip():
                 error = "missing_answer"
-            ok = error is None and grade(content, row["answer"])
+            finish_reason = choices[0].get("finish_reason")
+            ok = error is None and finish_reason != "length" and grade(content, row["answer"])
+            numeric_only = isinstance(content, str) and bool(
+                re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", content.strip().replace(",", "")))
+            winner = headers.get("x-bid-winner")
+            if replay is not None and winner:
+                numeric_only = replay[(winner, index)]["numeric_only"]
             request_id = headers.get("x-bid-id")
             if feedback and request_id:
                 if http_json(url + "/v1/feedback", {"id": request_id, "ok": ok})[0] != 204:
                     raise RuntimeError("feedback was not accepted")
             trial = {
                 "strategy": strategy, "index": index, "source_index": row["source_index"],
-                "correct": ok, "cost_usd": cost, "latency_s": time.monotonic() - started,
-                "winner": headers.get("x-bid-winner"), "attempts": attempts, "fallback": fallback,
+                "measurement": "live" if replay is None else "replay",
+                "correct": ok, "cost_usd": cost,
+                "latency_s": time.monotonic() - started if replay is None else None,
+                "winner": winner, "attempts": attempts, "fallback": fallback,
                 "retries": retries, "http_statuses": statuses, "error": error,
-                "finish_reason": choices[0].get("finish_reason"),
+                "finish_reason": finish_reason, "numeric_only": numeric_only,
+                "prompt_tokens": body.get("usage", {}).get("prompt_tokens"),
+                "completion_tokens": body.get("usage", {}).get("completion_tokens"),
             }
             trials.append(trial)
             with write_lock:
@@ -272,15 +329,25 @@ def main():
         metadata["training_cost_usd"] = sum(row["cost_usd"] for trials in training_results for row in trials)
         metadata["training_results"] = [summary("always:" + model, rows) for model, rows in zip(models, training_results)]
 
-        def run_strategy(item):
+        def run_strategy(item, strategy_config=config_text, replay=None):
             index, strategy = item
-            with router(binary, config_text, args.work_dir / f"strategy-{index:02d}", seed) as (url, _):
-                return summary(strategy, evaluate(url, strategy, test, "test", strategy.startswith("bid:")))
+            with router(binary, strategy_config, args.work_dir / f"strategy-{index:02d}", seed) as (url, _):
+                return summary(strategy, evaluate(url, strategy, test, "test", strategy.startswith("bid:"), replay))
 
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            results = list(pool.map(run_strategy, enumerate(strategies)))
+            results = list(pool.map(run_strategy, enumerate(strategies[:len(models)])))
+        measured = [json.loads(line) for line in (args.output / "trials.jsonl").read_text().splitlines()]
+        records = {(row["strategy"].removeprefix("always:"), row["index"]): row for row in measured}
+        with replay_server(records, test) as upstream:
+            replay_config = re.sub(r"^upstream\s*=.*$", f"upstream = {json.dumps(upstream)}",
+                                   config_text, count=1, flags=re.M)
+            with ThreadPoolExecutor(max_workers=args.workers) as pool:
+                futures = [pool.submit(run_strategy, (index, strategy), replay_config, records)
+                           for index, strategy in enumerate(strategies[len(models):], start=len(models))]
+                results.extend(future.result() for future in futures)
         metadata.update(status="complete", finished_at_utc=now(), results=results,
-                        evaluation_cost_usd=sum(row["total_cost_usd"] for row in results),
+                        live_evaluation_cost_usd=sum(row["total_cost_usd"] for row in results if row["measurement"] == "live"),
+                        replayed_evaluation_cost_usd=sum(row["total_cost_usd"] for row in results if row["measurement"] == "replay"),
                         spending_guard_accounted_usd=budget.spent)
         with (args.output / "results.csv").open("w", newline="") as output:
             fields = [field for field in results[0] if field != "winners"]
