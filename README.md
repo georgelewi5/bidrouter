@@ -287,20 +287,6 @@ JSON judging, fallback, response headers, field preservation, SSE and native
 bid calibration and failure cases. Formatting uses 120 columns with ordinary
 small Rust literals kept together.
 
-Rust line counts, including blank lines and excluding each final `#[cfg(test)]`
-module:
-
-| File | Lines |
-| --- | ---: |
-| `src/main.rs` | 210 |
-| `src/auction.rs` | 174 |
-| `src/bidders.rs` | 184 |
-| `src/judges.rs` | 25 |
-| `src/store.rs` | 148 |
-| `src/embed.rs` | 30 |
-| `src/bin/eval.rs` | 130 |
-| **Total** | **901** |
-
 ## Related work
 
 - [RouteLLM (LMSYS)](https://github.com/lm-sys/RouteLLM) learns preference-based
