@@ -2,6 +2,8 @@
 
 A draft provider bid protocol and an OpenAI-compatible reference router in Rust.
 
+Check out the explainer: https://georgeclewis.substack.com/p/what-if-ai-models-had-to-bid-for
+
 The idea: providers quote a price and their predicted chance of satisfying a
 prompt. Buyers choose how much uncertainty they will accept. The router selects
 the cheapest qualifying offer, and buyer ratings adjust how much it trusts
